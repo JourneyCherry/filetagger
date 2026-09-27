@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:super_sliver_list/super_sliver_list.dart'
+    show ListController, SuperListView;
 
 import '../../core/platform.dart';
 import '../../domain/entities/file_filter.dart';
@@ -61,6 +63,10 @@ class _LinkTargetPickerState extends ConsumerState<_LinkTargetPicker>
     with CursorRevealMixin<_LinkTargetPicker> {
   final ScrollController _scroll = ScrollController();
 
+  /// 후보 목록이 제 행 길이를 재어 들고 있는 손잡이. 커서 행의 자리를 정확히 짚어
+  /// 한 걸음에 드러내는 통로다([cursorRowSpan]).
+  final ListController _listController = ListController();
+
   /// 목록이 **직접** 쥐어야 하는 포커스. 빠른 탐색은 이 노드가 primary일 때만 글자를
   /// 받으므로([typeAheadCharacter]), 필터 칸이 아니라 목록이 기본 포커스를 갖는다.
   final FocusNode _listFocus = FocusNode(debugLabel: 'linkTargetList');
@@ -81,8 +87,10 @@ class _LinkTargetPickerState extends ConsumerState<_LinkTargetPicker>
   @override
   int get cursorRowIndex => _matches.indexWhere((n) => n.id == _cursorId);
 
+  /// 목록 바깥 여백이 없어 행 구간이 곧 슬리버 좌표다.
   @override
-  int get revealRowCount => _matches.length;
+  RowSpan? cursorRowSpan(int index) =>
+      superListRowSpan(_listController, index, 0);
 
   @override
   void initState() {
@@ -95,6 +103,7 @@ class _LinkTargetPickerState extends ConsumerState<_LinkTargetPicker>
   @override
   void dispose() {
     _scroll.dispose();
+    _listController.dispose();
     _listFocus.dispose();
     super.dispose();
   }
@@ -158,8 +167,9 @@ class _LinkTargetPickerState extends ConsumerState<_LinkTargetPicker>
         onKeyEvent: _onKeyEvent,
         child: _matches.isEmpty
             ? Center(child: Text(l10n.linkTargetNoMatch))
-            : ListView.builder(
+            : SuperListView.builder(
                 controller: _scroll,
+                listController: _listController,
                 itemCount: _matches.length,
                 itemBuilder: (context, i) => _tile(_matches[i], initialId),
               ),
@@ -213,19 +223,15 @@ class _LinkTargetPickerState extends ConsumerState<_LinkTargetPicker>
   Widget _tile(FileNode node, int? initialId) {
     final cursored = node.id == _cursorId;
     final scheme = Theme.of(context).colorScheme;
-    return EnsureVisibleOnFocus(
-      active: cursored,
-      request: cursorReveal,
-      child: ListTile(
-        selected: cursored,
-        selectedTileColor: scheme.primaryContainer,
-        leading: FileThumbnail(node: node, dimension: 40),
-        title: Text(node.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: Text(node.path, maxLines: 1, overflow: TextOverflow.ellipsis),
-        // 지금 가리키고 있는 대상은 커서가 떠나도 알아볼 수 있어야 한다.
-        trailing: node.id == initialId ? const Icon(Icons.check) : null,
-        onTap: () => _pick(node),
-      ),
+    return ListTile(
+      selected: cursored,
+      selectedTileColor: scheme.primaryContainer,
+      leading: FileThumbnail(node: node, dimension: 40),
+      title: Text(node.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(node.path, maxLines: 1, overflow: TextOverflow.ellipsis),
+      // 지금 가리키고 있는 대상은 커서가 떠나도 알아볼 수 있어야 한다.
+      trailing: node.id == initialId ? const Icon(Icons.check) : null,
+      onTap: () => _pick(node),
     );
   }
 
@@ -257,6 +263,10 @@ class _LinkTargetPickerState extends ConsumerState<_LinkTargetPicker>
         return _step(1);
       case LogicalKeyboardKey.arrowUp:
         return _step(-1);
+      case LogicalKeyboardKey.pageDown:
+        return _stepPage(1);
+      case LogicalKeyboardKey.pageUp:
+        return _stepPage(-1);
       case LogicalKeyboardKey.enter:
       case LogicalKeyboardKey.numpadEnter:
         final index = cursorRowIndex;
@@ -279,6 +289,18 @@ class _LinkTargetPickerState extends ConsumerState<_LinkTargetPicker>
           current: cursorRowIndex,
         );
     if (target != null) _moveCursorTo(_matches[target].id);
+    return KeyEventResult.handled;
+  }
+
+  /// Page Up/Down. 한 화면에 담기는 후보 수를 셈해([pageRowFrom]) 그만큼 옮긴다.
+  KeyEventResult _stepPage(int delta) {
+    if (_matches.isEmpty) return KeyEventResult.ignored;
+    final index = cursorRowIndex;
+    // 커서가 없으면 Page 키도 방향키와 같이 진입점을 고른다.
+    if (index < 0) return _step(delta);
+    final target = pageRowFrom(index, delta);
+    if (target == null) return KeyEventResult.handled;
+    _moveCursorTo(_matches[target].id);
     return KeyEventResult.handled;
   }
 

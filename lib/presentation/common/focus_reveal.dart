@@ -1,115 +1,18 @@
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
+import 'package:super_sliver_list/super_sliver_list.dart' show ListController;
 
 import '../theme.dart';
+import 'navigation_cursor.dart';
 
-/// 커서 행을 화면에 드러내 달라는 **한 번짜리 요청**. 커서를 옮긴 뷰가 올리고
-/// ([request]) 그 행이 받아 처리한다([serve]).
-///
-/// **"이미 드러냈다"는 기억을 행이 아니라 뷰가 든다.** 가상화 목록의 행 위젯은 스크롤에
-/// 따라 만들어졌다 버려지므로, 행이 스스로 기억하면 휠로 그 행이 다시 만들어질 때마다
-/// 새 커서인 줄 알고 화면을 자기 쪽으로 끌어당긴다 — 굴리던 스크롤이 그때마다 튄다.
-/// 요청이 없으면 행은 다시 만들어져도 가만히 있는다.
-class RowRevealRequest {
-  int _requested = 0;
-  int _served = 0;
-
-  /// 아직 아무도 받지 않은 요청이 남아 있는지.
-  bool get isPending => _requested != _served;
-
-  /// 커서 행을 드러내 달라고 올린다. 처리되기 전에 겹쳐 올려도 한 번으로 친다.
-  void request() => _requested++;
-
-  /// 요청을 받았다고 표시한다. 드러낼 것이 없다고 판단했을 때도 부른다(요청이 남아
-  /// 떠돌지 않게 한다).
-  void serve() => _served = _requested;
-}
-
-/// 커서가 놓인 행이 [RowRevealRequest]를 받아 자기 자신을 뷰포트 안으로 밀어 넣는다.
-/// 목록·자세히 보기가 공유한다.
-///
-/// **가장 가까운 뷰포트 하나만** 드러낸다(조상 전부가 아니라). 자세히 표는 행이 세로
-/// 리스트뷰 안, 그 리스트뷰가 다시 가로 스크롤 안에 있어 — `Scrollable.ensureVisible`은
-/// 가로까지 함께 옮겨 버린다. 세로 스크롤만 건드리려고 가까운 뷰포트만 민다.
-class EnsureVisibleOnFocus extends StatefulWidget {
-  const EnsureVisibleOnFocus({
-    super.key,
-    required this.active,
-    required this.request,
-    required this.child,
-  });
-
-  /// 커서가 이 행에 있는지. 요청을 받아 갈 수 있는 것은 커서 행뿐이다.
-  final bool active;
-
-  /// 뷰가 든 요청. 커서 행이 여럿일 수 없어 받아 가는 쪽도 하나다.
-  final RowRevealRequest request;
-
-  final Widget child;
-
-  @override
-  State<EnsureVisibleOnFocus> createState() => _EnsureVisibleOnFocusState();
-}
-
-class _EnsureVisibleOnFocusState extends State<EnsureVisibleOnFocus> {
-  /// 요청을 받아 두고 **아직 밀지 못한** 상태인지. 받는 것(빌드 중)과 미는 것(프레임이
-  /// 끝난 뒤)이 나뉘어 있어, 그 사이에 이 행이 사라지면 요청만 삼킨 꼴이 된다.
-  bool _taken = false;
-
-  @override
-  void initState() {
-    super.initState();
-    // 뷰가 어림잡아 옮겨 이제 막 만들어진 행이 여기로 온다 — 그 어림을 정확한 위치로
-    // 마저 맞추는 것이 이 자리의 일이다.
-    _revealIfRequested();
-  }
-
-  @override
-  void didUpdateWidget(EnsureVisibleOnFocus old) {
-    super.didUpdateWidget(old);
-    _revealIfRequested();
-  }
-
-  /// **받아 놓고 밀지 못한 채 버려지면 요청을 되돌려 놓는다.**
-  ///
-  /// 가상화 목록은 멀리 건너뛸 때 한달음에 가지 못하고 **사이의 행들을 차례로 만들어
-  /// 가며** 자리를 잡는다. 그렇게 스쳐 만들어진 행 중에 커서 행이 끼어 있으면, 그 행이
-  /// 요청을 받아 챙긴 바로 그 레이아웃에서 화면 밖으로 밀려나 버려진다 — 프레임이 끝나
-  /// 밀 차례가 되었을 땐 이미 사라진 뒤라 아무 일도 못 하고, 요청은 처리된 것으로 남아
-  /// 뷰의 정착 루프까지 함께 멎는다. 커서가 화면 밖에 남고 방향키를 눌러도 따라오지
-  /// 않던 자리다.
-  ///
-  /// **되돌리는 것이 안전한 까닭은 정착 루프가 수렴하기 때문이다**([measuredRowOffset]).
-  /// 목적지가 두 자리를 왕복하던 때 이것을 하면 되풀이가 끝나지 않아 화면이 떨렸다.
-  @override
-  void dispose() {
-    if (_taken) widget.request.request();
-    super.dispose();
-  }
-
-  /// 요청이 남아 있으면 **곧바로 받아 두고**(같은 프레임에 뷰가 어림 점프로 다시 나서지
-  /// 않게 한다) 프레임이 끝난 뒤 실제로 민다 — 레이아웃이 끝나야 위치를 잴 수 있다.
-  void _revealIfRequested() {
-    if (!widget.active || !widget.request.isPending) return;
-    widget.request.serve();
-    _taken = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
-  }
-
-  void _reveal() {
-    _taken = false;
-    if (mounted) revealSelfInNearestViewport(context);
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.child;
-}
+/// 한 행이 스크롤 방향으로 차지하는 구간(앞머리 좌표와 길이).
+typedef RowSpan = ({double leading, double extent});
 
 /// 커서가 놓인 **칸**(한 행 안의 태그 칩 등)을 가장 가까운 뷰포트로 밀어 넣는다.
 ///
-/// [EnsureVisibleOnFocus]와 달리 요청 손잡이가 없다. 행은 스크롤에 따라 생겼다 사라져
-/// "다시 만들어진 것"과 "새 커서"를 가릴 수 없지만, 칸이 든 가로 스크롤은 그 행과 함께
-/// 새로 만들어져 늘 처음 자리에서 시작하므로 — 다시 드러내도 그 줄의 가로 위치만 제자리로
+/// 행 단위 드러내기와 달리 요청 손잡이가 없다. 행은 스크롤에 따라 생겼다 사라져 "다시
+/// 만들어진 것"과 "새 커서"를 가릴 수 없지만, 칸이 든 가로 스크롤은 그 행과 함께 새로
+/// 만들어져 늘 처음 자리에서 시작하므로 — 다시 드러내도 그 줄의 가로 위치만 제자리로
 /// 돌아올 뿐, 사용자가 보던 세로 위치를 뺏지 않는다.
 class RevealWhileFocused extends StatefulWidget {
   const RevealWhileFocused({
@@ -152,6 +55,10 @@ class _RevealWhileFocusedState extends State<RevealWhileFocused> {
 
 /// [context]가 놓인 위젯을 **가장 가까운 뷰포트** 안으로 모자란 만큼만 민다. 레이아웃이
 /// 끝난 뒤에 불러야 한다(위치를 재야 한다).
+///
+/// **가장 가까운 뷰포트 하나만** 민다(조상 전부가 아니라). 자세히 표는 칸이 세로 리스트뷰
+/// 안, 그 리스트뷰가 다시 가로 스크롤 안에 있어 — `Scrollable.ensureVisible`은 가로까지
+/// 함께 옮겨 버린다.
 void revealSelfInNearestViewport(BuildContext context) {
   final render = context.findRenderObject();
   if (render is! RenderBox || !render.attached) return;
@@ -161,6 +68,50 @@ void revealSelfInNearestViewport(BuildContext context) {
   final pos = scrollable.position;
   final target = minimalRevealOffset(pos, viewport, render);
   if (target == null) return; // 이미 온전히 보인다.
+  scrollToReveal(pos, target);
+}
+
+/// [row]가 온전히 보이도록 스크롤을 **모자란 만큼만** 옮길 목적지. 이미 보이면 null.
+///
+/// 렌더 객체의 실제 자리를 물어 [minimalRevealTarget]에 넘긴다 — 이미 만들어져 있는
+/// 것만 쓸 수 있는 길이라, 아직 없는 행은 [CursorRevealMixin]이 셈으로 짚는다.
+double? minimalRevealOffset(
+  ScrollPosition pos,
+  RenderAbstractViewport viewport,
+  RenderObject row,
+) => minimalRevealTarget(
+  pos,
+  viewport.getOffsetToReveal(row, 0).offset,
+  viewport.getOffsetToReveal(row, 1).offset,
+);
+
+/// 행 앞머리를 뷰포트 앞머리에 맞추는 위치가 [leading], 행 끝을 뷰포트 끝에 맞추는
+/// 위치가 [trailing]일 때, 그 행이 온전히 보이도록 **모자란 만큼만** 옮길 목적지.
+/// 이미 보이면 null.
+///
+/// 지금 위치가 둘 사이에 있으면 그 행은 온전히 보인다. 벗어난 쪽 끝으로만 옮긴다.
+///
+/// **가운데로 맞추지 않는 것이 요점이다** — 커서 행을 늘 가운데 두면 방향키를 누를 때마다
+/// 목록 전체가 한 칸씩 흐르고 커서는 화면 한가운데 붙박이가 되어, 커서가 움직이지 않는
+/// 것처럼 보인다.
+double? minimalRevealTarget(
+  ScrollPosition pos,
+  double leading,
+  double trailing,
+) {
+  final at = pos.pixels;
+  if (trailing > leading) {
+    // 행이 뷰포트보다 크다(온전히 담을 수 없다). 이미 화면을 채우고 있으면 그대로 두고,
+    // 아니면 앞머리부터 보인다.
+    return (at >= leading && at <= trailing) ? null : leading;
+  }
+  if (at > leading) return leading; // 행이 위로 벗어났다.
+  if (at < trailing) return trailing; // 행이 아래로 벗어났다.
+  return null;
+}
+
+/// [target]으로 스크롤을 옮긴다(범위 안으로 가두고, 이미 제자리면 두고 본다).
+void scrollToReveal(ScrollPosition pos, double target) {
   final clamped = target.clamp(pos.minScrollExtent, pos.maxScrollExtent);
   if ((clamped - pos.pixels).abs() < 1) return; // 이미 제자리
   // 데스크톱은 stateChangeDuration이 0이라 애니메이션 없이 곧바로 이동한다.
@@ -175,176 +126,124 @@ void revealSelfInNearestViewport(BuildContext context) {
   }
 }
 
-/// [row]가 온전히 보이도록 스크롤을 **모자란 만큼만** 옮길 목적지. 이미 보이면 null.
+/// [index] 행이 차지하는 스크롤 구간. **목록이 재어 둔 행 길이를 앞에서부터 더해** 구한다
+/// — 어림이 아니라 그 목록이 스스로 쓰는 값이라, 아직 화면에 만들어지지 않은 행도 정확히
+/// 짚는다. 사이의 행을 짓지 않고 먼 자리로 건너뛸 수 있는 까닭이 이것이다.
 ///
-/// 행 앞머리를 뷰포트 앞머리에 맞추는 위치와 행 끝을 뷰포트 끝에 맞추는 위치 사이에
-/// 지금 위치가 있으면 그 행은 온전히 보인다. 벗어난 쪽 끝으로만 옮긴다.
-///
-/// **가운데로 맞추지 않는 것이 요점이다** — 커서 행을 늘 가운데 두면 방향키를 누를 때마다
-/// 목록 전체가 한 칸씩 흐르고 커서는 화면 한가운데 붙박이가 되어, 커서가 움직이지 않는
-/// 것처럼 보인다. 멀리 건너뛴 뒤의 첫 착지만 어림 점프가 가운데로 잡아 준다.
-double? minimalRevealOffset(
-  ScrollPosition pos,
-  RenderAbstractViewport viewport,
-  RenderObject row,
-) {
-  final leading = viewport.getOffsetToReveal(row, 0).offset;
-  final trailing = viewport.getOffsetToReveal(row, 1).offset;
-  final at = pos.pixels;
-  if (trailing > leading) {
-    // 행이 뷰포트보다 크다(온전히 담을 수 없다). 이미 화면을 채우고 있으면 그대로 두고,
-    // 아니면 앞머리부터 보인다.
-    return (at >= leading && at <= trailing) ? null : leading;
-  }
-  if (at > leading) return leading; // 행이 위로 벗어났다.
-  if (at < trailing) return trailing; // 행이 아래로 벗어났다.
-  return null;
-}
-
-/// [index] 행의 **앞머리가 뷰포트 앞머리에 닿는** 스크롤 위치. 잴 수 없으면 null.
-///
-/// **목록이 지금 깔아 둔 행들의 실제 자리를 읽는다** — 평균 행 높이로 어림하지 않는다.
-/// 평균의 출처인 `maxScrollExtent`는 가상화 목록이 *지금 깔린 행들*로 매번 다시 어림하는
-/// 값이라, 높이가 고르지 않은 목록에서는 어느 구간에 서 있느냐에 따라 오르내린다. 그
-/// 값으로 목적지를 잡으면 **두 자리를 왕복하며 영영 수렴하지 않고**, 그 사이 목표 행은
-/// 스쳐 만들어졌다 버려지기를 되풀이한다(화면이 떨린다).
-///
-/// 그 행이 이미 깔려 있으면 **정확한 값**이다. 아니면 깔린 구간의 **국소 평균**으로
-/// 외삽한 어림인데, 한 번 옮길 때마다 깔린 구간이 목표 쪽으로 가므로 다음 번 어림이
-/// 더 정확해진다 — 전역 평균과 달리 되돌아오지 않는다.
-double? measuredRowOffset(
-  ScrollController controller,
+/// [leadingPadding]은 목록 바깥 여백의 앞쪽 몫이다. 행들이 놓인 슬리버가 그만큼 밀려
+/// 시작하므로 빼놓으면 구간이 통째로 어긋난다.
+RowSpan? superListRowSpan(
+  ListController list,
   int index,
-  int rowCount,
+  double leadingPadding,
 ) {
-  if (!controller.hasClients) return null;
-  if (rowCount <= 0 || index < 0 || index >= rowCount) return null;
-  final pos = controller.position;
-  if (!pos.hasPixels || !pos.hasContentDimensions) return null;
-  final sliver = _rowSliverOf(pos);
-  final first = sliver?.firstChild;
-  final last = sliver?.lastChild;
-  if (sliver == null || first == null || last == null) return null;
-  final viewport = RenderAbstractViewport.maybeOf(sliver);
-  if (viewport == null) return null;
-
-  // 자리는 **렌더 트리에서** 잰다(`getOffsetToReveal`). 지금 스크롤 픽셀을 섞으면, 한
-  // 프레임에 두 번 옮길 때 값이 어긋난다 — 픽셀만 먼저 움직이고 행들은 아직 옛 자리에
-  // 놓여 있기 때문이다.
-  double offsetOf(RenderBox box) => viewport.getOffsetToReveal(box, 0).offset;
-
-  for (RenderBox? c = first; c != null; c = sliver.childAfter(c)) {
-    if (sliver.indexOf(c) == index) return offsetOf(c);
+  if (!list.isAttached) return null;
+  if (index < 0 || index >= list.numberOfItems) return null;
+  var leading = leadingPadding;
+  for (var i = 0; i < index; i++) {
+    leading += list.extentForIndex(i).$1;
   }
-  // 깔린 구간이 차지한 길이를 그 행 수로 나눈 국소 평균으로 외삽한다.
-  final firstIndex = sliver.indexOf(first);
-  final span = sliver.indexOf(last) - firstIndex + 1;
-  final firstAt = offsetOf(first);
-  final extent = offsetOf(last) + _mainExtentOf(last, pos.axis) - firstAt;
-  if (span <= 0 || extent <= 0) return null;
-  return firstAt + (index - firstIndex) * (extent / span);
+  return (leading: leading, extent: list.extentForIndex(index).$1);
 }
 
-/// [index] 행이 화면 가운데 오도록 옮긴다. 실제로 움직였으면 true.
-///
-/// 가운데로 잡는 것은 **어림이 빗나가도 앞뒤로 반 화면씩 여유가 생기기 때문**이다 —
-/// 그 여유 안에 들면 행이 만들어지고, 거기서부터는 [EnsureVisibleOnFocus]가 정확한
-/// 자리로 마저 맞춘다. 멀리 건너뛴 뒤의 첫 착지에만 쓰이므로, 커서가 화면 한가운데
-/// 붙박이가 되지는 않는다.
-bool jumpNearRow(ScrollController controller, int index, int rowCount) {
-  final at = measuredRowOffset(controller, index, rowCount);
-  if (at == null) return false;
-  final pos = controller.position;
-  final target = (at - pos.viewportDimension / 2).clamp(
-    pos.minScrollExtent,
-    pos.maxScrollExtent,
-  );
-  if ((target - pos.pixels).abs() < 1) return false;
-  pos.jumpTo(target);
-  return true;
-}
+/// 줄 높이가 고른 격자에서 [row]번째 줄이 차지하는 스크롤 구간. 격자는 항목이 아니라
+/// **줄**을 단위로 오르내리고, 줄 높이가 델리게이트에 못박혀 있어 셈이 곧 정확하다.
+RowSpan gridRowSpan(
+  int row,
+  double rowExtent,
+  double rowSpacing,
+  double leadingPadding,
+) => (
+  leading: leadingPadding + row * (rowExtent + rowSpacing),
+  extent: rowExtent,
+);
 
-/// [pos]가 굴리는 뷰포트 안의 **행 슬리버**(가상화 목록). 깔린 행의 실제 자리를 물을 수
-/// 있는 유일한 창구다. 목록 여백처럼 그 위를 감싼 슬리버는 지나쳐 안쪽을 찾는다.
-RenderSliverMultiBoxAdaptor? _rowSliverOf(ScrollPosition pos) {
-  final root = pos.context.storageContext.findRenderObject();
-  if (root == null) return null;
-  RenderSliverMultiBoxAdaptor? found;
-  void visit(RenderObject node) {
-    if (found != null) return;
-    if (node is RenderSliverMultiBoxAdaptor) {
-      found = node;
-      return;
-    }
-    node.visitChildren(visit);
-  }
-
-  visit(root);
-  return found;
-}
-
-/// [box]가 스크롤 방향으로 차지하는 길이.
-double _mainExtentOf(RenderBox box, Axis axis) =>
-    axis == Axis.vertical ? box.size.height : box.size.width;
-
-/// 어림 착지를 시도할 자리(어림 위치에서 화면 높이의 몇 배만큼 비켜설지).
-/// 한 번의 요청에 쓸 수 있는 프레임 수. 어림이 매 프레임 나아지는 동안 같은 자리를 다시
-/// 겨누므로([CursorRevealMixin._settleReveal]) 프레임 수로 한도를 둔다.
+/// 한 번의 드러내기에 쓸 수 있는 프레임 수. 어림이 매 프레임 나아지는 동안 같은 행을
+/// 다시 겨누므로 프레임 수로 한도를 둔다.
 const int _maxRevealFrames = 12;
 
-/// 커서 행 드러내기를 뷰에 붙이는 손잡이. 커서를 옮긴 쪽이 [requestCursorReveal]을
-/// 부르고, 행 위젯에는 [cursorReveal]을 [EnsureVisibleOnFocus]로 넘긴다.
+/// 커서 행 드러내기를 뷰에 붙이는 손잡이. 커서를 옮긴 쪽이 [requestCursorReveal]을 부른다.
 ///
-/// **행이 이미 만들어져 있으면 그 행이 처리하고, 없으면 여기서 어림 점프로 만들어 낸다.**
-/// 화면 밖인지를 미리 어림으로 판정하지 않는 것이 요점이다 — 판정이 틀리면 점프도
-/// 자기-노출도 일어나지 않아 아무 일도 안 생기는데, 행 높이가 고르지 않으면 그 판정은
-/// 실제로 틀린다. 여기서는 "아무도 받아 가지 않았다"는 사실만 보므로 틀릴 여지가 없다.
+/// **부르는 쪽만 움직인다.** 행 위젯은 이 일에 손대지 않는다 — 가상화 목록의 행은 스크롤에
+/// 따라 만들어졌다 버려지므로, 행이 스스로 드러내면 휠로 그 행이 다시 만들어질 때마다
+/// 화면을 자기 쪽으로 끌어당겨 굴리던 스크롤이 튄다. 뷰가 [cursorRowSpan]으로 행의 자리를
+/// 직접 짚으므로 행이 만들어져 있을 필요도 없다.
+///
+/// **되풀이가 남아 있는 까닭은 아직 재지 않은 행의 길이가 어림값이기 때문이다.** 목록은
+/// 어림으로 행을 놓았다가 옮겨 가 실제로 재면 길이를 고치므로, 첫 겨냥이 빗나갈 수 있다.
+/// 다만 되풀이는 **한쪽으로만 수렴한다**: 한 번 옮길 때마다 그 근처 행이 실제 값으로
+/// 바뀌어 다음 겨냥이 더 정확해진다. 예전에 화면이 떨린 것은 목록 전체 길이의 평균으로
+/// 겨누어 **어림이 두 자리를 왕복했기** 때문이고, 행마다 따로 재어 쌓는 지금 셈에는 그
+/// 왕복이 없다.
 mixin CursorRevealMixin<T extends StatefulWidget> on State<T> {
-  /// 이 뷰의 요청. 행 위젯에 그대로 넘긴다.
-  final RowRevealRequest cursorReveal = RowRevealRequest();
-
   /// 행들이 놓인 스크롤 컨트롤러.
   ScrollController get revealScrollController;
 
   /// 커서가 놓인 표시 행의 위치. 커서가 없거나 목록에 없으면 -1.
   int get cursorRowIndex;
 
-  /// 표시 행 수(어림 계산의 분모).
-  int get revealRowCount;
+  /// [index] 행이 차지하는 스크롤 구간. 아직 잴 수 없으면 null(그때는 두고 본다 —
+  /// 커서를 옮긴 쪽이 다음 번에 다시 부른다).
+  RowSpan? cursorRowSpan(int index);
 
-  /// 아직 만들어지지 않은 커서 행을 향해 **한 걸음** 옮긴다. 실제로 움직였으면 true,
-  /// 더 갈 데가 없으면 false(되풀이를 멈추는 신호다).
-  ///
-  /// 기본 구현은 깔려 있는 행들을 재서 어림하므로([measuredRowOffset]) 한 걸음에 닿지
-  /// 못하고 여러 프레임에 걸쳐 수렴한다. 게다가 그 한 걸음이 사이의 행을 모두 만들며
-  /// 지나가 먼 거리일수록 느리다. **행 위치를 스스로 아는 목록은 이를 덮어써** 사이를
-  /// 건너뛰고 한 걸음에 닿을 수 있다.
-  bool stepTowardRow(int index) =>
-      jumpNearRow(revealScrollController, index, revealRowCount);
+  /// 커서에서 **한 화면** 떨어진 행(Page Up/Down이 갈 자리). 창 크기와 사이 행들의 실제
+  /// 길이로 셈하므로 행 높이가 고르지 않아도 화면에 담기는 만큼 옮긴다. 아직 잴 수 없으면
+  /// null(그때는 부르는 쪽이 아무 일도 하지 않는다).
+  int? pageRowFrom(int index, int delta) {
+    final controller = revealScrollController;
+    if (!controller.hasClients) return null;
+    final pos = controller.position;
+    if (!pos.hasViewportDimension) return null;
+    return pageRowCursor(
+      index,
+      delta,
+      pos.viewportDimension,
+      (i) => cursorRowSpan(i)?.extent,
+    );
+  }
 
+  /// 커서 행을 화면에 드러낸다. **레이아웃이 끝나야 구간을 잴 수 있어** 프레임 끝으로
+  /// 미룬다(커서를 옮긴 쪽은 대개 build 중이거나 키 입력을 받는 중이다).
   void requestCursorReveal() {
-    cursorReveal.request();
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => _settleReveal(_maxRevealFrames),
     );
   }
 
-  /// 이 프레임에 커서 행이 요청을 받아 갔으면 할 일이 없다. 아무도 받지 않았다면 그 행이
-  /// 아직 만들어지지 않은 것이므로, 그 근처로 옮겨 만들어 내고 다음 프레임에 다시 본다.
+  /// 온전히 보일 때까지 프레임마다 다시 겨눈다. 예산을 다 쓰면 그만둔다.
   ///
-  /// **어떻게 옮길지는 [stepTowardRow]가 정한다** — 기본 구현은 한 번 옮길
-  /// 때마다 깔린 구간이 목표 쪽으로 가므로 다음 번 어림이 더 정확해지고, 그래서 되풀이가
-  /// 목표로 수렴한다. 더 옮길 데가 없는데도 그 행이 없거나, 갈 곳이 없거나, 프레임을 다
-  /// 쓰면 요청을 접는다.
+  /// **더 옮길 데가 없어 보이는 것으로는 멈추지 않는다** — 목록 끝에 붙어 있어도 다음
+  /// 프레임에 행 길이가 실제 값으로 바뀌며 끝이 더 뒤로 물러날 수 있다. 그때 멈추면 커서
+  /// 행을 한 발 앞에 두고 포기한다.
   void _settleReveal(int framesLeft) {
-    if (!mounted || !cursorReveal.isPending) return;
-    final index = cursorRowIndex;
-    if (index < 0 || framesLeft <= 0 || !stepTowardRow(index)) {
-      cursorReveal.serve();
-      return;
-    }
+    if (!mounted || !revealCursorRow() || framesLeft <= 0) return;
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => _settleReveal(framesLeft - 1),
     );
+  }
+
+  /// 커서 행이 온전히 보이도록 모자란 만큼만 옮긴다. **아직 드러나지 않아 더 볼 일이
+  /// 남았으면** true.
+  ///
+  /// 수렴하는 동안은 애니메이션 없이 곧바로 옮긴다 — 매 프레임 다시 겨누는데 애니메이션을
+  /// 걸면 스스로와 다투어 기어간다.
+  bool revealCursorRow() {
+    final controller = revealScrollController;
+    if (!controller.hasClients) return false;
+    final pos = controller.position;
+    if (!pos.hasPixels || !pos.hasContentDimensions) return false;
+    final index = cursorRowIndex;
+    if (index < 0) return false;
+    final span = cursorRowSpan(index);
+    if (span == null) return false;
+    final target = minimalRevealTarget(
+      pos,
+      span.leading,
+      span.leading + span.extent - pos.viewportDimension,
+    );
+    if (target == null) return false; // 이미 온전히 보인다.
+    final clamped = target.clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    if ((clamped - pos.pixels).abs() >= 1) pos.jumpTo(clamped);
+    return true;
   }
 }

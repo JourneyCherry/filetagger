@@ -53,6 +53,7 @@ import '../providers/file_node_provider.dart';
 import '../providers/file_view_provider.dart';
 import '../providers/nested_workspace_provider.dart';
 import '../providers/node_reveal_provider.dart';
+import '../providers/page_row_step_provider.dart';
 import '../providers/settings_provider.dart';
 import '../providers/system_tag_provider.dart';
 import '../providers/tag_provider.dart';
@@ -663,6 +664,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   /// 비운다** — "이 행만 고른다"고 했다가 고를 수 없는 자리에 선 결과다. 범위 선택은
   /// 헤더를 건너뛰며 이어져야 하고 커서만 이동은 애초에 선택을 건드리지 않으므로, 그 둘은
   /// 헤더에서도 선택을 그대로 둔다.
+  /// Page Up/Down. 창에 담기는 **행 수만큼** 옮긴다 — 행 높이가 고르지 않아 그 수는
+  /// 자리마다 다르고, 셈하려면 창 크기와 사이 행들의 실제 길이를 알아야 한다. 그것을 아는
+  /// 것은 목록 위젯이라 셈만 받아 오고([pageRowStepProvider]) 커서·선택은 여기서 옮긴다.
+  void _movePageCursor(int delta, _CursorMove mode) {
+    final flat = _currentFlat();
+    if (flat == null || flat.rows.isEmpty) return;
+    final step = ref.read(pageRowStepProvider).step;
+    final index = _cursorRowIndex(flat);
+    // 목록이 아직 서지 않았거나 커서가 없으면 방향키와 같이 진입점을 고른다.
+    if (step == null || index < 0) {
+      _moveCursor(delta, mode);
+      return;
+    }
+    final target = step(index, delta);
+    if (target == null || target == index) return;
+    _moveCursor(target - index, mode);
+  }
+
   void _moveCursor(int delta, _CursorMove mode) {
     final flat = _currentFlat();
     if (flat == null || flat.rows.isEmpty) return;
@@ -1803,6 +1822,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           : null,
       extendSelectionDown: navigable
           ? () => _moveCursor(1, _CursorMove.range)
+          : null,
+      moveCursorPageUp: navigable
+          ? () => _movePageCursor(-1, _CursorMove.single)
+          : null,
+      moveCursorPageDown: navigable
+          ? () => _movePageCursor(1, _CursorMove.single)
+          : null,
+      extendSelectionPageUp: navigable
+          ? () => _movePageCursor(-1, _CursorMove.range)
+          : null,
+      extendSelectionPageDown: navigable
+          ? () => _movePageCursor(1, _CursorMove.range)
           : null,
       moveCursorUpNoSelect: navigable
           ? () => _moveCursor(-1, _CursorMove.cursorOnly)

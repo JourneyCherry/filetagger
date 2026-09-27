@@ -180,6 +180,25 @@ class ExtendSelectionDownIntent extends Intent {
   const ExtendSelectionDownIntent();
 }
 
+/// 커서를 **한 화면**만큼 위/아래로 옮기며 그 항목만 단일 선택한다(Page Up/Down).
+/// 창에 담기는 행 수만큼 움직이므로 행 높이가 고르지 않아도 한 화면씩 넘어간다.
+class MoveCursorPageUpIntent extends Intent {
+  const MoveCursorPageUpIntent();
+}
+
+class MoveCursorPageDownIntent extends Intent {
+  const MoveCursorPageDownIntent();
+}
+
+/// 앵커에서 한 화면만큼 범위를 넓히며 선택한다(Shift+Page Up/Down).
+class ExtendSelectionPageUpIntent extends Intent {
+  const ExtendSelectionPageUpIntent();
+}
+
+class ExtendSelectionPageDownIntent extends Intent {
+  const ExtendSelectionPageDownIntent();
+}
+
 /// 선택을 건드리지 않고 커서만 위/아래로 옮긴다(Ctrl+방향키).
 class MoveCursorUpNoSelectIntent extends Intent {
   const MoveCursorUpNoSelectIntent();

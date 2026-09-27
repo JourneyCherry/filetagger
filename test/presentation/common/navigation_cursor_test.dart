@@ -112,4 +112,47 @@ void main() {
       expect(stepGridCursor(0, count, cols, -1, horizontal: false), 0);
     });
   });
+
+  group('pageRowCursor', () {
+    const viewport = 300.0;
+    const count = 40;
+
+    /// 행 높이가 고른 목록(범위를 벗어나면 null).
+    double? even(int index) => (index < 0 || index >= count) ? null : 40;
+
+    test('창에 담기는 행 수만큼 옮긴다', () {
+      // 40씩 일곱 줄이 280으로 창에 들어가고 여덟 줄이면 넘친다.
+      expect(pageRowCursor(0, 1, viewport, even), 7);
+      expect(pageRowCursor(20, -1, viewport, even), 13);
+    });
+
+    test('행 높이가 고르지 않으면 담기는 수가 자리마다 다르다', () {
+      // 앞쪽은 얕고 뒤쪽은 깊어, 같은 창에 담기는 줄 수가 갈린다.
+      double? uneven(int index) {
+        if (index < 0 || index >= count) return null;
+        return index < 20 ? 40 : 150;
+      }
+
+      expect(pageRowCursor(0, 1, viewport, uneven), 7); // 40씩 일곱 줄
+      expect(pageRowCursor(25, 1, viewport, uneven), 27); // 150씩 두 줄
+    });
+
+    test('행 하나가 창보다 커도 한 칸은 옮긴다', () {
+      // 옮기지 않으면 키가 죽은 것처럼 보인다.
+      double? huge(int i) => (i < 0 || i >= count) ? null : viewport * 2;
+      expect(pageRowCursor(5, 1, viewport, huge), 6);
+      expect(pageRowCursor(5, -1, viewport, huge), 4);
+    });
+
+    test('목록 끝에서 멈춘다(넘겨서 되돌아오지 않는다)', () {
+      expect(pageRowCursor(count - 1, 1, viewport, even), count - 1);
+      expect(pageRowCursor(0, -1, viewport, even), 0);
+      // 끝이 가까우면 남은 만큼만 옮긴다.
+      expect(pageRowCursor(count - 3, 1, viewport, even), count - 1);
+    });
+
+    test('방향이 없으면 제자리', () {
+      expect(pageRowCursor(5, 0, viewport, even), 5);
+    });
+  });
 }

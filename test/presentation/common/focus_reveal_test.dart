@@ -1,521 +1,352 @@
-import 'package:filetagger/l10n/app_localizations.dart';
 import 'package:filetagger/presentation/common/focus_reveal.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:super_sliver_list/super_sliver_list.dart';
 
-/// 뷰포트 높이. 행 높이와 함께 기대 스크롤 위치를 손으로 셀 수 있게 고정한다.
+/// 뷰포트 높이와 목록 크기. 기대 스크롤 위치를 손으로 셀 수 있게 고정한다.
 const double _viewport = 300;
-const double _rowHeight = 100;
-const int _rowCount = 40;
+const int _rowCount = 200;
 
-/// 커서 행과 요청을 밖에서 조종할 수 있는 목록. 캐시 범위는 기본값 그대로 두어 화면에서
-/// 먼 행은 실제로 버려지고 다시 만들어지게 한다(휠 스크롤과 같은 조건).
-Future<void> _pumpList(
+/// 목록 바깥 여백의 앞쪽 몫. **0이 아닌 것이 요점이다** — 구간 셈이 이것을 빼먹으면
+/// 자리가 통째로 어긋나는데, 0이면 그 실수가 드러나지 않는다.
+const double _padTop = 24;
+
+/// 고른 목록의 행 높이.
+const double _rowHeight = 40;
+
+/// 들쭉날쭉한 목록의 행 높이(뒤쪽이 훨씬 깊다).
+double _unevenHeight(int index) => index < _rowCount ~/ 2 ? _rowHeight : 120;
+
+/// 고른 목록에서 [index] 행 앞머리의 스크롤 좌표(손으로 센 기대값).
+double _leadingOf(int index) => _padTop + index * _rowHeight;
+
+/// 커서 행을 밖에서 조종할 수 있는 목록.
+///
+/// **[uneven]이 거짓이면 행 높이가 고르고, 어림값도 그 높이로 맞춰 준다** — 그러면 아직
+/// 만들어지지 않은 행의 자리까지 손으로 셀 수 있어 드러내기 셈 자체를 겨눌 수 있다.
+/// 참이면 높이가 들쭉날쭉한데 어림값은 목록 전체에 하나뿐이라(패키지는 어림 콜백을
+/// 항목마다 부르지 않는다) **어림이 크게 빗나간 상태**가 된다 — 그래도 드러내는지를 본다.
+class _Rows extends StatefulWidget {
+  const _Rows({
+    required this.controller,
+    required this.listController,
+    this.uneven = false,
+    this.built,
+  });
+
+  final ScrollController controller;
+  final ListController listController;
+  final bool uneven;
+
+  /// 만들어진 행 번호를 담는다(사이 행을 짓지 않는지 보려면 이것을 본다).
+  final Set<int>? built;
+
+  @override
+  State<_Rows> createState() => _RowsState();
+}
+
+class _RowsState extends State<_Rows> with CursorRevealMixin<_Rows> {
+  int _cursor = 0;
+
+  @override
+  ScrollController get revealScrollController => widget.controller;
+
+  @override
+  int get cursorRowIndex => _cursor;
+
+  @override
+  RowSpan? cursorRowSpan(int index) =>
+      superListRowSpan(widget.listController, index, _padTop);
+
+  void moveCursor(int index) {
+    setState(() => _cursor = index);
+    requestCursorReveal();
+  }
+
+  /// 커서를 그대로 둔 채 다시 그린다(드러내기를 부르지 않는다).
+  void rebuild() => setState(() {});
+
+  double _heightOf(int index) =>
+      widget.uneven ? _unevenHeight(index) : _rowHeight;
+
+  @override
+  Widget build(BuildContext context) => SuperListView.builder(
+    controller: widget.controller,
+    listController: widget.listController,
+    padding: const EdgeInsets.only(top: _padTop),
+    itemCount: _rowCount,
+    extentEstimation: widget.uneven ? null : (_, _) => _rowHeight,
+    itemBuilder: (context, index) {
+      widget.built?.add(index);
+      return SizedBox(height: _heightOf(index), child: Text('행 $index'));
+    },
+  );
+}
+
+/// [_Rows]를 뷰포트에 띄우고 그 상태를 낸다.
+Future<_RowsState> _pump(
   WidgetTester tester, {
-  required RowRevealRequest request,
-  required ValueNotifier<int> cursor,
   required ScrollController controller,
+  required ListController listController,
+  bool uneven = false,
+  Set<int>? built,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
-      locale: const Locale('ko'),
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
         body: SizedBox(
           height: _viewport,
-          child: ValueListenableBuilder<int>(
-            valueListenable: cursor,
-            builder: (context, active, _) => ListView.builder(
-              controller: controller,
-              itemCount: _rowCount,
-              itemBuilder: (context, index) => EnsureVisibleOnFocus(
-                active: index == active,
-                request: request,
-                child: SizedBox(height: _rowHeight, child: Text('행 $index')),
+          child: _Rows(
+            controller: controller,
+            listController: listController,
+            uneven: uneven,
+            built: built,
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return tester.state<_RowsState>(find.byType(_Rows));
+}
+
+/// 그 행이 창 안에 온전히 보이는지.
+bool _visible(WidgetTester tester, int index) {
+  final finder = find.text('행 $index');
+  if (finder.evaluate().isEmpty) return false;
+  final box = tester.renderObject<RenderBox>(finder);
+  final top = box.localToGlobal(Offset.zero).dy;
+  return top >= 0 && top + box.size.height <= _viewport;
+}
+
+void main() {
+  late ScrollController controller;
+  late ListController listController;
+
+  setUp(() {
+    controller = ScrollController();
+    listController = ListController();
+  });
+  tearDown(() {
+    controller.dispose();
+    listController.dispose();
+  });
+
+  Future<_RowsState> pumpEven(WidgetTester tester) =>
+      _pump(tester, controller: controller, listController: listController);
+
+  group('minimalRevealTarget', () {
+    testWidgets('벗어난 쪽 끝으로만 옮기고, 이미 보이면 두고 본다', (tester) async {
+      await pumpEven(tester);
+      final pos = controller.position;
+      expect(pos.pixels, 0);
+      // 아래로 벗어난 행(앞머리 1000, 길이 40) → 끝을 뷰포트 끝에 맞춘다.
+      expect(
+        minimalRevealTarget(pos, 1000, 1040 - _viewport),
+        1040 - _viewport,
+      );
+      // 지금 위치를 구간 사이에 두는 행 → 이미 온전히 보인다.
+      expect(minimalRevealTarget(pos, 0, 40 - _viewport), isNull);
+      // 위로 벗어난 행: 지금 위치가 그 앞머리보다 뒤에 있다.
+      pos.jumpTo(500);
+      await tester.pumpAndSettle();
+      expect(minimalRevealTarget(pos, 200, 240 - _viewport), 200);
+    });
+
+    testWidgets('뷰포트보다 큰 행은 화면을 채우고 있으면 두고, 아니면 앞머리부터 보인다', (tester) async {
+      await pumpEven(tester);
+      final pos = controller.position;
+      // 앞머리 100에 길이 500이라 끝맞춤 자리(300)가 앞맞춤 자리보다 뒤에 온다.
+      expect(minimalRevealTarget(pos, 100, 300), 100); // 지금(0)은 구간 밖
+      pos.jumpTo(200);
+      await tester.pumpAndSettle();
+      expect(minimalRevealTarget(pos, 100, 300), isNull); // 이미 화면을 채운다
+    });
+  });
+
+  group('superListRowSpan', () {
+    testWidgets('목록 여백까지 셈에 넣어 실제 자리와 맞는다', (tester) async {
+      await pumpEven(tester);
+      // 깔려 있는 행의 실제 자리를 렌더 트리에서 물어 견준다.
+      final box = tester.renderObject<RenderBox>(find.text('행 2'));
+      final actual = RenderAbstractViewport.of(
+        box,
+      ).getOffsetToReveal(box, 0).offset;
+      final span = superListRowSpan(listController, 2, _padTop);
+      expect(span?.leading, actual);
+      expect(span?.leading, _leadingOf(2));
+      expect(span?.extent, _rowHeight);
+    });
+
+    testWidgets('아직 만들어지지 않은 행도 목록이 쓰는 값으로 짚는다', (tester) async {
+      await pumpEven(tester);
+      final span = superListRowSpan(listController, 150, _padTop);
+      expect(span?.leading, _leadingOf(150));
+      expect(span?.extent, _rowHeight);
+    });
+
+    testWidgets('행 범위 밖이거나 붙은 목록이 없으면 잴 것이 없다', (tester) async {
+      final loose = ListController();
+      addTearDown(loose.dispose);
+      expect(superListRowSpan(loose, 0, 0), isNull); // 아직 목록에 붙지 않았다
+      await pumpEven(tester);
+      expect(superListRowSpan(listController, -1, _padTop), isNull);
+      expect(superListRowSpan(listController, _rowCount, _padTop), isNull);
+    });
+  });
+
+  group('gridRowSpan', () {
+    test('줄 높이와 줄 간격, 목록 여백을 쌓아 그 줄의 구간을 낸다', () {
+      expect(gridRowSpan(0, 80, 8, 24), (leading: 24.0, extent: 80.0));
+      expect(gridRowSpan(3, 80, 8, 24), (leading: 24 + 3 * 88.0, extent: 80.0));
+    });
+
+    testWidgets('실제 격자가 줄을 놓는 자리와 맞는다', (tester) async {
+      // 셈이 맞는지는 손으로 검산해도 알 수 없다 — 격자 델리게이트가 줄 간격을 줄
+      // **사이**에만 두는지 끝에도 두는지 같은 것이 여기서 갈린다. 그래서 진짜 격자에
+      // 물어 견준다.
+      const rowExtent = 80.0;
+      const spacing = 8.0;
+      const columns = 3;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: columns * (rowExtent + spacing),
+              height: _viewport,
+              child: GridView.builder(
+                controller: controller,
+                padding: const EdgeInsets.only(top: _padTop),
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: rowExtent + spacing,
+                  mainAxisExtent: rowExtent,
+                  crossAxisSpacing: spacing,
+                  mainAxisSpacing: spacing,
+                ),
+                itemCount: 60,
+                itemBuilder: (context, index) => Text('칸 $index'),
               ),
             ),
           ),
         ),
-      ),
-    ),
-  );
-}
+      );
+      await tester.pumpAndSettle();
 
-// 노출이 애니메이션으로 도는 플랫폼(테스트의 기본값)이라 기대값은 pumpAndSettle 뒤에
-// 본다 — 데스크톱은 전환 시간이 0이라 같은 자리에 곧바로 선다.
-void main() {
-  group('RowRevealRequest', () {
-    test('아무도 올리지 않았으면 받을 것이 없다', () {
-      expect(RowRevealRequest().isPending, isFalse);
-    });
-
-    test('올리면 남고, 받으면 사라진다', () {
-      final request = RowRevealRequest()..request();
-      expect(request.isPending, isTrue);
-      request.serve();
-      expect(request.isPending, isFalse);
-    });
-
-    test('처리 전에 겹쳐 올려도 한 번 받으면 끝난다', () {
-      final request = RowRevealRequest()
-        ..request()
-        ..request()
-        ..serve();
-      expect(request.isPending, isFalse);
-    });
-
-    test('받은 뒤 다시 올리면 새 요청이 된다', () {
-      final request = RowRevealRequest()
-        ..request()
-        ..serve()
-        ..request();
-      expect(request.isPending, isTrue);
+      // 둘째 줄의 첫 칸으로 그 줄의 실제 자리를 읽는다.
+      final box = tester.renderObject<RenderBox>(find.text('칸 $columns'));
+      final actual = RenderAbstractViewport.of(
+        box,
+      ).getOffsetToReveal(box, 0).offset;
+      expect(gridRowSpan(1, rowExtent, spacing, _padTop).leading, actual);
     });
   });
 
-  group('EnsureVisibleOnFocus', () {
-    testWidgets('요청이 없으면 커서 행이 다시 만들어져도 스크롤을 뺏지 않는다', (tester) async {
-      // 휠 버그의 자리다 — 화면 밖으로 밀려나 버려졌던 커서 행은 그쪽으로 스크롤하면
-      // 다시 만들어지는데, 그때마다 자기를 드러내면 굴리던 스크롤이 튄다.
-      final controller = ScrollController();
-      addTearDown(controller.dispose);
-      final cursor = ValueNotifier(20);
-      addTearDown(cursor.dispose);
-      await _pumpList(
-        tester,
-        request: RowRevealRequest(),
-        cursor: cursor,
-        controller: controller,
-      );
+  group('pageRowFrom', () {
+    test('창에 담기는 행 수를 셈한다', () {
+      // harness의 창과 행 높이로 손으로 센 값(일곱 줄이 들어가고 여덟 줄이면 넘친다).
+      expect((_viewport / _rowHeight).floor(), 7);
+    });
 
-      controller.jumpTo(1750); // 커서 행(2000~2100)이 캐시 범위에 들어오는 자리
+    testWidgets('한 화면에 담기는 행 수만큼 옮긴다', (tester) async {
+      final state = await pumpEven(tester);
+      expect(state.pageRowFrom(0, 1), 7);
+      expect(state.pageRowFrom(10, -1), 3);
+    });
+
+    testWidgets('목록 끝에서 멈춘다', (tester) async {
+      final state = await pumpEven(tester);
+      expect(state.pageRowFrom(_rowCount - 1, 1), _rowCount - 1);
+      expect(state.pageRowFrom(0, -1), 0);
+      expect(state.pageRowFrom(_rowCount - 3, 1), _rowCount - 1);
+    });
+
+    testWidgets('옮긴 자리를 드러내면 그 행이 온전히 보인다', (tester) async {
+      // Page 키가 부르는 길과 같은 순서: 셈 → 커서 → 드러내기.
+      final state = await pumpEven(tester);
+      final target = state.pageRowFrom(0, 1)!;
+      state.moveCursor(target);
       await tester.pumpAndSettle();
-
-      expect(controller.offset, 1750);
-    });
-
-    testWidgets('요청이 있으면 아래로 벗어난 커서 행을 끝만 걸치게 끌어온다', (tester) async {
-      final controller = ScrollController();
-      addTearDown(controller.dispose);
-      final cursor = ValueNotifier(0);
-      addTearDown(cursor.dispose);
-      final request = RowRevealRequest();
-      await _pumpList(
-        tester,
-        request: request,
-        cursor: cursor,
-        controller: controller,
-      );
-
-      request.request();
-      cursor.value = 5; // 500~600. 뷰포트는 0~300이라 아래로 벗어나 있다.
-      await tester.pumpAndSettle();
-
-      // 가운데(450)가 아니라 모자란 만큼만: 행 끝(600)이 뷰포트 끝에 닿는 자리.
-      expect(controller.offset, 600 - _viewport);
-    });
-
-    testWidgets('위로 벗어난 커서 행은 앞머리를 뷰포트 앞머리에 맞춘다', (tester) async {
-      final controller = ScrollController();
-      addTearDown(controller.dispose);
-      final cursor = ValueNotifier(10);
-      addTearDown(cursor.dispose);
-      final request = RowRevealRequest();
-      await _pumpList(
-        tester,
-        request: request,
-        cursor: cursor,
-        controller: controller,
-      );
-      controller.jumpTo(1000);
-      await tester.pumpAndSettle();
-
-      request.request();
-      cursor.value = 8; // 800~900. 뷰포트는 1000~1300이라 위로 벗어나 있다.
-      await tester.pumpAndSettle();
-
-      expect(controller.offset, 800);
-    });
-
-    testWidgets('이미 온전히 보이는 행이면 요청이 있어도 움직이지 않는다', (tester) async {
-      final controller = ScrollController();
-      addTearDown(controller.dispose);
-      final cursor = ValueNotifier(0);
-      addTearDown(cursor.dispose);
-      final request = RowRevealRequest();
-      await _pumpList(
-        tester,
-        request: request,
-        cursor: cursor,
-        controller: controller,
-      );
-
-      request.request();
-      cursor.value = 1; // 100~200. 뷰포트 0~300 안에 온전히 들어 있다.
-      await tester.pumpAndSettle();
-
-      expect(controller.offset, 0);
-    });
-
-    testWidgets('요청은 한 번만 쓰인다 — 받은 뒤에는 같은 행이 다시 그려져도 가만있다', (tester) async {
-      final controller = ScrollController();
-      addTearDown(controller.dispose);
-      final cursor = ValueNotifier(0);
-      addTearDown(cursor.dispose);
-      final request = RowRevealRequest();
-      await _pumpList(
-        tester,
-        request: request,
-        cursor: cursor,
-        controller: controller,
-      );
-
-      request.request();
-      cursor.value = 5;
-      await tester.pumpAndSettle();
-      expect(request.isPending, isFalse);
-
-      controller.jumpTo(0);
-      await tester.pumpAndSettle();
-
-      expect(controller.offset, 0);
-    });
-  });
-
-  group('measuredRowOffset', () {
-    testWidgets('깔려 있는 행은 정확한 자리를 낸다', (tester) async {
-      final controller = ScrollController();
-      addTearDown(controller.dispose);
-      final cursor = ValueNotifier(0);
-      addTearDown(cursor.dispose);
-      await _pumpList(
-        tester,
-        request: RowRevealRequest(),
-        cursor: cursor,
-        controller: controller,
-      );
-
-      // 화면에 있는 행은 어림이 아니라 렌더 트리에서 잰 값이다.
-      expect(measuredRowOffset(controller, 2, _rowCount), 2 * _rowHeight);
-    });
-
-    testWidgets('아직 없는 행은 깔린 구간의 국소 평균으로 외삽한다', (tester) async {
-      final controller = ScrollController();
-      addTearDown(controller.dispose);
-      final cursor = ValueNotifier(0);
-      addTearDown(cursor.dispose);
-      await _pumpList(
-        tester,
-        request: RowRevealRequest(),
-        cursor: cursor,
-        controller: controller,
-      );
-
-      // 높이가 고르면 외삽도 정확하다.
-      expect(measuredRowOffset(controller, 30, _rowCount), 30 * _rowHeight);
-    });
-
-    testWidgets('행 범위 밖이거나 붙은 목록이 없으면 잴 것이 없다', (tester) async {
-      final controller = ScrollController();
-      addTearDown(controller.dispose);
-      expect(measuredRowOffset(controller, 3, _rowCount), isNull); // 붙은 목록 없음
-      final cursor = ValueNotifier(0);
-      addTearDown(cursor.dispose);
-      await _pumpList(
-        tester,
-        request: RowRevealRequest(),
-        cursor: cursor,
-        controller: controller,
-      );
-
-      expect(measuredRowOffset(controller, -1, _rowCount), isNull);
-      expect(measuredRowOffset(controller, _rowCount, _rowCount), isNull);
-      expect(measuredRowOffset(controller, 0, 0), isNull);
-    });
-  });
-
-  group('jumpNearRow', () {
-    testWidgets('잰 자리를 기준으로 그 행이 가운데 오도록 옮긴다', (tester) async {
-      final controller = ScrollController();
-      addTearDown(controller.dispose);
-      final cursor = ValueNotifier(0);
-      addTearDown(cursor.dispose);
-      await _pumpList(
-        tester,
-        request: RowRevealRequest(),
-        cursor: cursor,
-        controller: controller,
-      );
-
-      expect(jumpNearRow(controller, 30, _rowCount), isTrue);
-      await tester.pump();
-
-      // 30번 행 앞머리(3000)에서 반 화면 앞.
-      expect(controller.offset, 3000 - _viewport / 2);
-    });
-
-    testWidgets('이미 그 자리면 옮기지 않는다', (tester) async {
-      final controller = ScrollController();
-      addTearDown(controller.dispose);
-      final cursor = ValueNotifier(0);
-      addTearDown(cursor.dispose);
-      await _pumpList(
-        tester,
-        request: RowRevealRequest(),
-        cursor: cursor,
-        controller: controller,
-      );
-      jumpNearRow(controller, 30, _rowCount);
-      await tester.pump();
-
-      expect(jumpNearRow(controller, 30, _rowCount), isFalse);
-    });
-
-    testWidgets('잴 것이 없으면 아무 일도 하지 않는다', (tester) async {
-      final controller = ScrollController();
-      addTearDown(controller.dispose);
-      expect(jumpNearRow(controller, 3, _rowCount), isFalse); // 붙은 목록 없음
-      final cursor = ValueNotifier(0);
-      addTearDown(cursor.dispose);
-      await _pumpList(
-        tester,
-        request: RowRevealRequest(),
-        cursor: cursor,
-        controller: controller,
-      );
-
-      expect(jumpNearRow(controller, -1, _rowCount), isFalse);
-      expect(jumpNearRow(controller, _rowCount, _rowCount), isFalse);
-      expect(jumpNearRow(controller, 0, 0), isFalse);
+      expect(_visible(tester, target), isTrue);
     });
   });
 
   group('CursorRevealMixin', () {
-    testWidgets('행 높이가 들쭉날쭉해도 되풀이가 그 행으로 수렴한다', (tester) async {
-      // 앞 30줄은 얕고 뒤 10줄은 깊어 전체 평균은 어느 쪽과도 맞지 않는다. 한 번 옮길
-      // 때마다 깔린 구간이 목표 쪽으로 가므로 다음 번 어림이 더 정확해져야 한다.
-      final controller = ScrollController();
-      addTearDown(controller.dispose);
-      await tester.pumpWidget(
-        MaterialApp(
-          locale: const Locale('ko'),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: Scaffold(
-            body: SizedBox(
-              height: _viewport,
-              child: _UnevenList(controller: controller),
-            ),
-          ),
-        ),
-      );
-
-      tester.state<_UnevenListState>(find.byType(_UnevenList)).moveCursor(35);
-      await tester.pumpAndSettle();
-
-      // 35번 행은 2200~2400(앞 30줄 40씩 + 5줄 200씩). 아래로 벗어나 있었으므로 끝을
-      // 뷰포트 끝에 맞춘 자리에 선다.
-      expect(controller.offset, 2400 - _viewport);
-      expect(find.text('행 35'), findsOneWidget);
-    });
-
-    testWidgets('긴 행 쪽에서 짧은 행 쪽으로 건너뛰어도 드러낸다', (tester) async {
-      // 어림이 **넘겨짚는** 방향이다 — 깊은 행들 사이에 서서 얕은 행을 겨누면 목표를
-      // 지나쳐 내리게 되고, 그 길에 스쳐 만들어진 커서 행이 요청만 삼킬 수 있다.
-      final controller = ScrollController();
-      addTearDown(controller.dispose);
-      await tester.pumpWidget(
-        MaterialApp(
-          locale: const Locale('ko'),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: Scaffold(
-            body: SizedBox(
-              height: _viewport,
-              child: _UnevenList(controller: controller),
-            ),
-          ),
-        ),
-      );
-      final state = tester.state<_UnevenListState>(find.byType(_UnevenList));
-
-      state.moveCursor(35);
-      await tester.pumpAndSettle();
+    testWidgets('아래로 벗어난 커서 행은 끝만 걸치게 끌어온다', (tester) async {
+      final state = await pumpEven(tester);
       state.moveCursor(20);
       await tester.pumpAndSettle();
-
-      // 20번 행(800~840)이 가운데 오도록 내려앉고, 거기서 이미 온전히 보이므로 더
-      // 움직이지 않는다.
-      expect(find.text('행 20'), findsOneWidget);
-      expect(controller.offset, 800 - _viewport / 2);
-    });
-  });
-
-  group('stepTowardRow', () {
-    testWidgets('행이 아직 없으면 뷰가 정한 걸음으로 옮긴다', (tester) async {
-      // 제 행 자리를 아는 목록은 어림을 되풀이할 것 없이 한 걸음에 닿는다. 그 걸음을
-      // 뷰가 갈아 끼울 수 있어야 한다 — 목록 보기가 인덱스 점프로 갈아 끼운 자리다.
-      final controller = ScrollController();
-      addTearDown(controller.dispose);
-      final calls = <int>[];
-      await _pumpStepped(
-        tester,
-        controller: controller,
-        calls: calls,
-        step: (index) => index * _rowHeight,
-      );
-
-      tester.state<_SteppedListState>(find.byType(_SteppedList)).moveCursor(30);
-      await tester.pumpAndSettle();
-
-      // 한 걸음이면 닿으므로 그 뒤로는 다시 부르지 않는다(행이 요청을 받아 갔다).
-      expect(calls, [30]);
-      expect(controller.offset, 30 * _rowHeight);
-      expect(find.text('행 30'), findsOneWidget);
+      // 끝을 뷰포트 끝에 맞춘 자리 — 가운데가 아니다.
+      expect(controller.offset, _leadingOf(20) + _rowHeight - _viewport);
+      expect(_visible(tester, 20), isTrue);
     });
 
-    testWidgets('더 갈 데 없다고 하면 되풀이를 멈춘다', (tester) async {
-      // 걸음이 false를 내면 요청을 접어야 한다. 접지 않으면 프레임을 다 쓸 때까지
-      // 같은 자리를 헛되이 다시 겨눈다.
-      final controller = ScrollController();
-      addTearDown(controller.dispose);
-      final calls = <int>[];
-      await _pumpStepped(
-        tester,
-        controller: controller,
-        calls: calls,
-        step: (_) => null,
-      );
-
-      tester.state<_SteppedListState>(find.byType(_SteppedList)).moveCursor(30);
+    testWidgets('위로 벗어난 커서 행은 앞머리를 뷰포트 앞머리에 맞춘다', (tester) async {
+      final state = await pumpEven(tester);
+      state.moveCursor(60);
       await tester.pumpAndSettle();
+      state.moveCursor(10);
+      await tester.pumpAndSettle();
+      expect(controller.offset, _leadingOf(10));
+      expect(_visible(tester, 10), isTrue);
+    });
 
-      expect(calls, [30]);
+    testWidgets('이미 온전히 보이는 행이면 움직이지 않는다', (tester) async {
+      final state = await pumpEven(tester);
+      state.moveCursor(1); // 맨 앞에서 이미 보인다
+      await tester.pumpAndSettle();
       expect(controller.offset, 0);
     });
+
+    testWidgets('부르지 않으면 다시 그려도 스크롤을 뺏지 않는다', (tester) async {
+      // 예전에는 행 위젯이 요청을 받아 스스로 움직여, "다시 만들어진 것"과 "새 커서"를
+      // 가리는 손잡이가 따로 필요했다. 지금은 부르는 쪽만 움직인다.
+      final state = await pumpEven(tester);
+      state.moveCursor(60);
+      await tester.pumpAndSettle();
+      expect(controller.offset, isNot(0));
+
+      controller.jumpTo(0); // 휠로 굴려 커서 행을 화면 밖에 둔다
+      await tester.pumpAndSettle();
+      state.rebuild(); // 커서는 그대로인 채 다시 그린다
+      await tester.pumpAndSettle();
+      expect(controller.offset, 0);
+    });
+
+    testWidgets('어림이 크게 빗나간 목록에서도 먼 행을 드러낸다', (tester) async {
+      // **되풀이가 왜 남아 있는지를 보여 주는 자리다.** 목록은 아직 재지 않은 행을 하나의
+      // 어림값으로 놓는데, 여기서는 뒤쪽 행이 그 값의 몇 배라 첫 겨냥이 크게 빗나간다.
+      // 한 번 옮기면 그 구간이 실제 값으로 바뀌어 다음 겨냥이 정확해진다.
+      final built = <int>{};
+      final state = await _pump(
+        tester,
+        controller: controller,
+        listController: listController,
+        uneven: true,
+        built: built,
+      );
+      built.clear();
+
+      state.moveCursor(_rowCount - 1);
+      await tester.pumpAndSettle();
+
+      expect(_visible(tester, _rowCount - 1), isTrue);
+      // 사이의 행을 짓지 않고 건너뛴다(먼 탐색을 빠르게 만든 바로 그 성질이다).
+      expect(built, isNot(contains(_rowCount ~/ 4)));
+    });
+
+    testWidgets('들쭉날쭉한 목록에서 깊은 쪽에서 얕은 쪽으로 되돌아와도 드러낸다', (tester) async {
+      final state = await _pump(
+        tester,
+        controller: controller,
+        listController: listController,
+        uneven: true,
+      );
+      state.moveCursor(_rowCount - 1);
+      await tester.pumpAndSettle();
+      state.moveCursor(5);
+      await tester.pumpAndSettle();
+      expect(_visible(tester, 5), isTrue);
+    });
   });
-}
-
-/// [_SteppedList]를 뷰포트에 띄운다.
-Future<void> _pumpStepped(
-  WidgetTester tester, {
-  required ScrollController controller,
-  required List<int> calls,
-  required double? Function(int index) step,
-}) => tester.pumpWidget(
-  MaterialApp(
-    locale: const Locale('ko'),
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
-    supportedLocales: AppLocalizations.supportedLocales,
-    home: Scaffold(
-      body: SizedBox(
-        height: _viewport,
-        child: _SteppedList(controller: controller, calls: calls, step: step),
-      ),
-    ),
-  ),
-);
-
-/// 커서 행으로 가는 **한 걸음을 밖에서 정하는** 목록. 행 높이가 고른 것은 기대 위치를
-/// 손으로 셀 수 있게 하려는 것이다(여기서 보려는 것은 어림의 정확도가 아니라 걸음을
-/// 갈아 끼울 수 있는지다).
-class _SteppedList extends StatefulWidget {
-  const _SteppedList({
-    required this.controller,
-    required this.calls,
-    required this.step,
-  });
-
-  final ScrollController controller;
-
-  /// 걸음이 불린 행 번호를 순서대로 담는다.
-  final List<int> calls;
-
-  /// 한 걸음에 갈 자리. null이면 더 갈 데가 없다고 알린다.
-  final double? Function(int index) step;
-
-  @override
-  State<_SteppedList> createState() => _SteppedListState();
-}
-
-class _SteppedListState extends State<_SteppedList>
-    with CursorRevealMixin<_SteppedList> {
-  int _cursor = 0;
-
-  @override
-  ScrollController get revealScrollController => widget.controller;
-
-  @override
-  int get cursorRowIndex => _cursor;
-
-  @override
-  int get revealRowCount => _rowCount;
-
-  @override
-  bool stepTowardRow(int index) {
-    widget.calls.add(index);
-    final to = widget.step(index);
-    if (to == null) return false;
-    widget.controller.jumpTo(to);
-    return true;
-  }
-
-  void moveCursor(int index) {
-    setState(() => _cursor = index);
-    requestCursorReveal();
-  }
-
-  @override
-  Widget build(BuildContext context) => ListView.builder(
-    controller: widget.controller,
-    itemCount: _rowCount,
-    itemBuilder: (context, index) => EnsureVisibleOnFocus(
-      active: index == _cursor,
-      request: cursorReveal,
-      child: SizedBox(height: _rowHeight, child: Text('행 $index')),
-    ),
-  );
-}
-
-/// 앞뒤 행 높이가 크게 다른 목록(어림이 빗나가는 상황을 만든다).
-class _UnevenList extends StatefulWidget {
-  const _UnevenList({required this.controller});
-
-  final ScrollController controller;
-
-  @override
-  State<_UnevenList> createState() => _UnevenListState();
-}
-
-class _UnevenListState extends State<_UnevenList>
-    with CursorRevealMixin<_UnevenList> {
-  int _cursor = 0;
-
-  @override
-  ScrollController get revealScrollController => widget.controller;
-
-  @override
-  int get cursorRowIndex => _cursor;
-
-  @override
-  int get revealRowCount => _rowCount;
-
-  void moveCursor(int index) {
-    setState(() => _cursor = index);
-    requestCursorReveal();
-  }
-
-  static double _heightOf(int index) => index < 30 ? 40 : 200;
-
-  @override
-  Widget build(BuildContext context) => ListView.builder(
-    controller: widget.controller,
-    itemCount: _rowCount,
-    itemBuilder: (context, index) => EnsureVisibleOnFocus(
-      active: index == _cursor,
-      request: cursorReveal,
-      child: SizedBox(height: _heightOf(index), child: Text('행 $index')),
-    ),
-  );
 }

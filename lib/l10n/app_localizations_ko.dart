@@ -132,6 +132,18 @@ class AppLocalizationsKo extends AppLocalizations {
   String get cmdMoveCursorDownNoSelect => '커서만 아래로';
 
   @override
+  String get cmdMoveCursorPageUp => '한 화면 위로';
+
+  @override
+  String get cmdMoveCursorPageDown => '한 화면 아래로';
+
+  @override
+  String get cmdExtendSelectionPageUp => '범위 한 화면 위로';
+
+  @override
+  String get cmdExtendSelectionPageDown => '범위 한 화면 아래로';
+
+  @override
   String get cmdCursorLeft => '접기 · 상위로 / 태그 왼쪽';
 
   @override

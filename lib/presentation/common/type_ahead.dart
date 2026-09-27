@@ -17,26 +17,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 /// 이어 친 글자를 한 검색어로 묶는 유효 시간. 지나면 다음 글자가 새 검색어가 된다.
 const Duration kTypeAheadTimeout = Duration(milliseconds: 900);
 
-/// 검색어에 글자 하나를 잇는다.
-///
-/// 같은 글자를 이어 치면 검색어를 늘리지 않는다 — 그러면 그 글자로 시작하는 항목들을
-/// 차례로 도는 뜻이 되어(아래 [typeAheadSearchStart] 참조) 탐색기 관용과 같아진다.
-/// 그 대가로 같은 글자로 시작하는 두 글자 검색어(예: 같은 글자를 두 번 친 이름)는
-/// 칠 수 없는데, 탐색기도 같은 선택을 했고 얻는 쪽이 훨씬 흔하다.
-String nextTypeAheadQuery(String current, String character) {
-  if (current.isEmpty) return character;
-  if (current.length == 1 && current.toLowerCase() == character.toLowerCase()) {
-    return current;
-  }
-  return current + character;
-}
-
-/// 검색을 어디서부터 훑을지: 글자 하나짜리 검색어는 **다음** 항목부터(같은 글자를
-/// 이어 치면 그 글자로 시작하는 항목들을 차례로 돈다), 두 글자 이상이면 **지금**
-/// 항목부터(방금 맞춘 항목이 늘어난 검색어에도 맞으면 제자리에 머문다).
-int typeAheadSearchStart(String query, int current) =>
-    query.length <= 1 ? current + 1 : current;
-
 /// [names](표시 순서)에서 [query]로 시작하는 첫 항목의 인덱스. [from]부터 훑고 끝에
 /// 닿으면 처음으로 돌아 한 바퀴를 다 돈다. 대소문자는 가리지 않는다. 맞는 것이 없으면
 /// null(부르는 쪽은 커서를 그대로 둔다).
@@ -110,15 +90,18 @@ class TypeAheadController extends Notifier<String> {
     // 첫 글자로는 공백을 받지 않는다(검색어 안에서만 뜻이 있다) — 아무것도 치지 않은
     // 상태의 스페이스바를 빠른 탐색이 삼키지 않게 한다.
     if (previous.isEmpty && character.trim().isEmpty) return null;
-    final query = nextTypeAheadQuery(previous, character);
+    // **친 글자는 늘 검색어에 잇는다.** 같은 글자를 거듭 쳤을 때 늘리지 않고 그 글자로
+    // 시작하는 항목들을 차례로 도는 관용도 있으나(탐색기), 그러면 `001`·`002`처럼 같은
+    // 글자로 시작하는 이름들 사이에서 `007`을 칠 방법이 아예 없어진다. 차례로 돌기는
+    // **가장 가까운 항목에 내린 뒤 방향키로 가는 것과 다를 바가 없어** 잃을 것이 없다.
+    final query = previous + character;
     _typedAt = now;
     _restartExpiry();
     if (query != state) state = query;
-    return findTypeAheadMatch(
-      names,
-      query,
-      typeAheadSearchStart(query, current),
-    );
+    // **지금 자리부터 훑는다.** 검색어가 좁혀지는 동안 방금 맞춘 항목이 계속 맞으면
+    // 제자리에 머물러야 한다 — 다음 항목부터 훑으면 첫 글자에 커서가 엉뚱한 데로 튀었다
+    // 글자를 더 쳐야 돌아온다.
+    return findTypeAheadMatch(names, query, current);
   }
 
   /// 검색어를 비운다(표시도 함께 사라진다).

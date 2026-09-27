@@ -164,6 +164,22 @@
   "@cmdMoveCursorDownNoSelect": {
     "description": "명령 카탈로그의 라벨 — 메뉴·툴팁·도움말이 함께 쓴다"
   },
+  "cmdMoveCursorPageUp": "한 화면 위로",
+  "@cmdMoveCursorPageUp": {
+    "description": "명령 카탈로그의 라벨 — 메뉴·툴팁·도움말이 함께 쓴다"
+  },
+  "cmdMoveCursorPageDown": "한 화면 아래로",
+  "@cmdMoveCursorPageDown": {
+    "description": "명령 카탈로그의 라벨 — 메뉴·툴팁·도움말이 함께 쓴다"
+  },
+  "cmdExtendSelectionPageUp": "범위 한 화면 위로",
+  "@cmdExtendSelectionPageUp": {
+    "description": "명령 카탈로그의 라벨 — 메뉴·툴팁·도움말이 함께 쓴다"
+  },
+  "cmdExtendSelectionPageDown": "범위 한 화면 아래로",
+  "@cmdExtendSelectionPageDown": {
+    "description": "명령 카탈로그의 라벨 — 메뉴·툴팁·도움말이 함께 쓴다"
+  },
   "cmdCursorLeft": "접기 · 상위로 / 태그 왼쪽",
   "@cmdCursorLeft": {
     "description": "명령 카탈로그의 라벨 — 메뉴·툴팁·도움말이 함께 쓴다"

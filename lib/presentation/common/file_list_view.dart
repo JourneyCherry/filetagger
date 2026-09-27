@@ -14,6 +14,7 @@ import '../../domain/entities/tag_definition.dart';
 import '../../domain/usecases/tag_display_order.dart';
 import '../../l10n/app_localizations.dart';
 import '../providers/file_view_provider.dart';
+import '../providers/page_row_step_provider.dart';
 import '../providers/system_tag_provider.dart';
 import '../theme.dart';
 import '../widgets/file_thumbnail.dart';
@@ -116,15 +117,17 @@ class FileListView extends ConsumerStatefulWidget {
 
 class _FileListViewState extends ConsumerState<FileListView>
     with CursorRevealMixin<FileListView> {
-  /// 커서 행을 화면으로 끌어올 때 쓰는 컨트롤러. 만들어져 있는 행은
-  /// [EnsureVisibleOnFocus]가 스스로 드러내고, 아직 없는 행은 [stepTowardRow]가 이
-  /// 컨트롤러를 옮겨 만들어 낸다([CursorRevealMixin]).
+  /// 커서 행을 화면으로 끌어올 때 쓰는 컨트롤러([CursorRevealMixin]).
   final ScrollController _scroll = ScrollController();
+
+  /// Page 키의 셈을 올려 둔 자리(셸이 읽는다). initState에서 잡아 두어 dispose에서
+  /// 프로바이더를 다시 읽지 않는다.
+  late final PageRowStepSlot _pageStepSlot;
 
   /// 목록이 제 행들의 길이를 재어 들고 있는 손잡이. **인덱스로 곧장 건너뛰는 통로다** —
   /// 기본 `ListView`는 사이의 행을 하나하나 만들며 지나가야 해서, 긴 목록의 먼 자리로
   /// 갈수록 한 프레임이 길어지고 빠른 탐색의 입력까지 밀린다.
-  final ListController _list = ListController();
+  final ListController _listController = ListController();
 
   /// 이번 build의 표시 행(커서 대상 행 인덱스를 찾을 때 쓴다).
   List<TreeRow> _rows = const [];
@@ -166,33 +169,32 @@ class _FileListViewState extends ConsumerState<FileListView>
   }
 
   @override
+  void initState() {
+    super.initState();
+    // Page 키가 갈 자리는 창 크기를 알아야 셈할 수 있어 이쪽이 셈을 올리고, 커서를 쥔
+    // 셸이 그것을 읽어 옮긴다([pageRowStepProvider]).
+    _pageStepSlot = ref.read(pageRowStepProvider)..provide(pageRowFrom);
+  }
+
+  @override
   void dispose() {
+    _pageStepSlot.withdraw(pageRowFrom);
     _scroll.dispose();
-    _list.dispose();
+    _listController.dispose();
     super.dispose();
   }
 
   @override
   ScrollController get revealScrollController => _scroll;
 
+  /// 목록이 재어 둔 행 길이로 구간을 짚는다 — 아직 만들어지지 않은 행도 정확해, 먼
+  /// 자리로 갈 때 사이의 행을 짓지 않는다.
   @override
-  int get revealRowCount => _rows.length;
-
-  /// 아직 만들어지지 않은 커서 행으로 **사이를 건너뛰어 한 걸음에** 간다. 목록이 제
-  /// 행 길이를 들고 있어 어림을 되풀이할 일이 없다.
-  ///
-  /// 가운데로 잡는 것은 아직 재지 않은 행의 길이가 어림값이라 착지가 조금 빗나갈 수
-  /// 있기 때문이다 — 앞뒤로 반 화면씩 여유를 두면 그래도 행이 만들어지고, 거기서부터는
-  /// [EnsureVisibleOnFocus]가 모자란 만큼만 마저 민다. 이 걸음은 커서 행이 아직 없을
-  /// 때만 쓰이므로 커서가 화면 한가운데 붙박이가 되지는 않는다.
-  @override
-  bool stepTowardRow(int index) {
-    if (!_list.isAttached || !_scroll.hasClients) return false;
-    final before = _scroll.position.pixels;
-    _list.jumpToItem(index: index, scrollController: _scroll, alignment: 0.5);
-    // 움직이지 않았으면(이미 그 자리거나 목록 끝) 되풀이해도 달라질 것이 없다.
-    return (_scroll.position.pixels - before).abs() >= 1;
-  }
+  RowSpan? cursorRowSpan(int index) => superListRowSpan(
+    _listController,
+    index,
+    widget.padding.resolve(Directionality.of(context)).top,
+  );
 
   /// 커서가 가리키는 표시 행의 위치. 헤더 행이면 펼침 키로, 노드 행이면 노드 id로 찾는다.
   @override
@@ -262,7 +264,7 @@ class _FileListViewState extends ConsumerState<FileListView>
             descendantsAreTraversable: false,
             child: SuperListView.builder(
               controller: _scroll,
-              listController: _list,
+              listController: _listController,
               padding: widget.padding,
               itemCount: rows.length,
               itemBuilder: (context, index) {
@@ -270,29 +272,25 @@ class _FileListViewState extends ConsumerState<FileListView>
                 final item = row.item;
                 if (item is GroupHeaderNode) {
                   final cursored = cursor.headerKey == row.expandKey;
-                  return EnsureVisibleOnFocus(
-                    active: cursored,
-                    request: cursorReveal,
-                    child: _GroupHeaderTile(
-                      header: item,
-                      depth: row.depth,
-                      expandable: row.expandable,
-                      expanded: row.expanded,
-                      cursored: cursored,
-                      scale: scale,
-                      definition: definitionsById[item.tagDefinitionId],
-                      onToggleExpand: row.expandable
-                          ? () => _toggleExpandKey(row.expandKey)
-                          : null,
-                      // 노드 행과 같은 결: 단일 탭은 셸이 커서·선택으로 해석하고, 두 번째
-                      // 탭이면 활성까지 잇는다.
-                      onTapRow: () {
-                        widget.onTapHeader(row.expandKey);
-                        if (_isSecondTap(row.expandKey)) {
-                          _activateRow(row, null);
-                        }
-                      },
-                    ),
+                  return _GroupHeaderTile(
+                    header: item,
+                    depth: row.depth,
+                    expandable: row.expandable,
+                    expanded: row.expanded,
+                    cursored: cursored,
+                    scale: scale,
+                    definition: definitionsById[item.tagDefinitionId],
+                    onToggleExpand: row.expandable
+                        ? () => _toggleExpandKey(row.expandKey)
+                        : null,
+                    // 노드 행과 같은 결: 단일 탭은 셸이 커서·선택으로 해석하고, 두 번째
+                    // 탭이면 활성까지 잇는다.
+                    onTapRow: () {
+                      widget.onTapHeader(row.expandKey);
+                      if (_isSecondTap(row.expandKey)) {
+                        _activateRow(row, null);
+                      }
+                    },
                   );
                 }
                 final node = (item as FileTreeNode).node;
@@ -346,14 +344,7 @@ class _FileListViewState extends ConsumerState<FileListView>
                   trailing: widget.trailingBuilder?.call(node, resolved),
                   scale: scale,
                 );
-                final wrapped = widget.tileWrapper?.call(node, tile) ?? tile;
-                // 드러내 달라는 요청이 와 있고 커서가 이 행이면, 스스로 뷰포트 안으로
-                // 들어온다(요청이 없으면 다시 만들어져도 가만히 있는다).
-                return EnsureVisibleOnFocus(
-                  active: cursored,
-                  request: cursorReveal,
-                  child: wrapped,
-                );
+                return widget.tileWrapper?.call(node, tile) ?? tile;
               },
             ),
           ),

@@ -347,6 +347,30 @@ abstract class AppLocalizations {
   /// 명령 카탈로그의 라벨 — 메뉴·툴팁·도움말이 함께 쓴다
   ///
   /// In ko, this message translates to:
+  /// **'한 화면 위로'**
+  String get cmdMoveCursorPageUp;
+
+  /// 명령 카탈로그의 라벨 — 메뉴·툴팁·도움말이 함께 쓴다
+  ///
+  /// In ko, this message translates to:
+  /// **'한 화면 아래로'**
+  String get cmdMoveCursorPageDown;
+
+  /// 명령 카탈로그의 라벨 — 메뉴·툴팁·도움말이 함께 쓴다
+  ///
+  /// In ko, this message translates to:
+  /// **'범위 한 화면 위로'**
+  String get cmdExtendSelectionPageUp;
+
+  /// 명령 카탈로그의 라벨 — 메뉴·툴팁·도움말이 함께 쓴다
+  ///
+  /// In ko, this message translates to:
+  /// **'범위 한 화면 아래로'**
+  String get cmdExtendSelectionPageDown;
+
+  /// 명령 카탈로그의 라벨 — 메뉴·툴팁·도움말이 함께 쓴다
+  ///
+  /// In ko, this message translates to:
   /// **'접기 · 상위로 / 태그 왼쪽'**
   String get cmdCursorLeft;
 

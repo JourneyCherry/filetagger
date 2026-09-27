@@ -42,6 +42,10 @@ class CommandHandlers {
     this.moveCursorDown,
     this.extendSelectionUp,
     this.extendSelectionDown,
+    this.moveCursorPageUp,
+    this.moveCursorPageDown,
+    this.extendSelectionPageUp,
+    this.extendSelectionPageDown,
     this.moveCursorUpNoSelect,
     this.moveCursorDownNoSelect,
     this.cursorLeft,
@@ -91,6 +95,10 @@ class CommandHandlers {
   final VoidCallback? moveCursorDown;
   final VoidCallback? extendSelectionUp;
   final VoidCallback? extendSelectionDown;
+  final VoidCallback? moveCursorPageUp;
+  final VoidCallback? moveCursorPageDown;
+  final VoidCallback? extendSelectionPageUp;
+  final VoidCallback? extendSelectionPageDown;
   final VoidCallback? moveCursorUpNoSelect;
   final VoidCallback? moveCursorDownNoSelect;
   final VoidCallback? cursorLeft;
@@ -141,6 +149,10 @@ class CommandHandlers {
     AppCommandId.moveCursorDown => moveCursorDown,
     AppCommandId.extendSelectionUp => extendSelectionUp,
     AppCommandId.extendSelectionDown => extendSelectionDown,
+    AppCommandId.moveCursorPageUp => moveCursorPageUp,
+    AppCommandId.moveCursorPageDown => moveCursorPageDown,
+    AppCommandId.extendSelectionPageUp => extendSelectionPageUp,
+    AppCommandId.extendSelectionPageDown => extendSelectionPageDown,
     AppCommandId.moveCursorUpNoSelect => moveCursorUpNoSelect,
     AppCommandId.moveCursorDownNoSelect => moveCursorDownNoSelect,
     AppCommandId.cursorLeft => cursorLeft,

@@ -103,6 +103,35 @@ int stepGridCursor(
   return (next < 0 || next >= count) ? current : next;
 }
 
+/// [from] 행에서 **한 화면**([viewport]) 떨어진 행. [extentOf]는 그 행이 스크롤 방향으로
+/// 차지하는 길이를 내고, 목록 범위를 벗어나면 null이다.
+///
+/// 행 수를 창 높이로 나누지 않고 **행 길이를 실제로 쌓아 가며** 셈한다 — 그룹 헤더는 얕고
+/// 태그 칩이 붙은 행은 깊어 한 화면에 담기는 수가 자리마다 다르기 때문이다. 화면에 담기는
+/// 만큼 옮기는 것이 Page 키의 일반 관용이다.
+///
+/// **적어도 한 칸은 옮긴다** — 행 하나가 창보다 커도 키가 죽은 것처럼 보이면 안 된다.
+/// 목록 끝에 닿으면 거기서 멈춘다(넘겨서 되돌아오지 않는다 — 방향이 뜻을 갖는 키다).
+int pageRowCursor(
+  int from,
+  int delta,
+  double viewport,
+  double? Function(int index) extentOf,
+) {
+  if (delta == 0) return from;
+  final step = delta > 0 ? 1 : -1;
+  var index = from;
+  var used = 0.0;
+  while (true) {
+    final next = index + step;
+    final extent = extentOf(next);
+    if (extent == null) return index; // 목록 끝
+    if (index != from && used + extent > viewport) return index;
+    used += extent;
+    index = next;
+  }
+}
+
 /// [NavigationCursor]를 조작하는 컨트롤러. 워크스페이스·보기 모드가 바뀌면 화면이
 /// [clear]로 초기화한다(커서는 목록 보기에서만 의미가 있다).
 class NavigationCursorController extends Notifier<NavigationCursor> {

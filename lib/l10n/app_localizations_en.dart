@@ -132,6 +132,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get cmdMoveCursorDownNoSelect => 'Cursor Down Only';
 
   @override
+  String get cmdMoveCursorPageUp => 'Page Up';
+
+  @override
+  String get cmdMoveCursorPageDown => 'Page Down';
+
+  @override
+  String get cmdExtendSelectionPageUp => 'Extend Selection Page Up';
+
+  @override
+  String get cmdExtendSelectionPageDown => 'Extend Selection Page Down';
+
+  @override
   String get cmdCursorLeft => 'Collapse · Parent / Tag Left';
 
   @override

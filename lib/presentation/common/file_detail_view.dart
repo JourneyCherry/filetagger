@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:super_sliver_list/super_sliver_list.dart'
+    show ListController, SuperListView;
 
 import '../../domain/entities/assigned_tag.dart';
 import '../../domain/entities/file_node.dart';
@@ -113,6 +115,10 @@ class _FileDetailViewState extends ConsumerState<FileDetailView>
   /// 커서 행이 화면 밖에 있을 때 표를 그리로 끌어오기 위한 컨트롤러.
   final ScrollController _vertical = ScrollController();
 
+  /// 표가 제 행 길이를 재어 들고 있는 손잡이. 커서 행의 자리를 정확히 짚어 한 걸음에
+  /// 드러내는 통로다([cursorRowSpan]).
+  final ListController _listController = ListController();
+
   /// 조절 중인 컬럼의 임시 폭(놓는 순간 저장하고 지운다).
   final Map<int, double> _resizing = {};
 
@@ -136,7 +142,11 @@ class _FileDetailViewState extends ConsumerState<FileDetailView>
   ScrollController get revealScrollController => _vertical;
 
   @override
-  int get revealRowCount => _rowsNow.length;
+  RowSpan? cursorRowSpan(int index) => superListRowSpan(
+    _listController,
+    index,
+    widget.padding.resolve(Directionality.of(context)).top,
+  );
 
   @override
   int get cursorRowIndex {
@@ -175,6 +185,7 @@ class _FileDetailViewState extends ConsumerState<FileDetailView>
   void dispose() {
     _horizontal.dispose();
     _vertical.dispose();
+    _listController.dispose();
     _editController.dispose();
     _editFocus.dispose();
     _navFocus.dispose();
@@ -241,8 +252,9 @@ class _FileDetailViewState extends ConsumerState<FileDetailView>
                         Expanded(
                           child: list.isEmpty
                               ? _empty(context)
-                              : ListView.builder(
+                              : SuperListView.builder(
                                   controller: _vertical,
+                                  listController: _listController,
                                   padding: widget.padding,
                                   itemCount: list.length,
                                   itemBuilder: (context, index) => _dataRow(
@@ -308,6 +320,14 @@ class _FileDetailViewState extends ConsumerState<FileDetailView>
         _moveRow(1, _DetailMove.cursorOnly),
     const SingleActivator(LogicalKeyboardKey.arrowUp, control: true): () =>
         _moveRow(-1, _DetailMove.cursorOnly),
+    const SingleActivator(LogicalKeyboardKey.pageDown): () =>
+        _movePageRow(1, _DetailMove.single),
+    const SingleActivator(LogicalKeyboardKey.pageUp): () =>
+        _movePageRow(-1, _DetailMove.single),
+    const SingleActivator(LogicalKeyboardKey.pageDown, shift: true): () =>
+        _movePageRow(1, _DetailMove.range),
+    const SingleActivator(LogicalKeyboardKey.pageUp, shift: true): () =>
+        _movePageRow(-1, _DetailMove.range),
     const SingleActivator(LogicalKeyboardKey.arrowRight): () => _moveCol(1),
     const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _moveCol(-1),
     const SingleActivator(LogicalKeyboardKey.enter): _onEnter,
@@ -374,6 +394,19 @@ class _FileDetailViewState extends ConsumerState<FileDetailView>
 
   /// 행을 위/아래로 옮긴다. [mode]대로 선택을 함께 바꾼다(단일/범위/커서만). 열 커서는
   /// 유지한다.
+  /// Page Up/Down. 한 화면에 담기는 행 수를 셈해([pageRowFrom]) 그만큼 옮긴다.
+  void _movePageRow(int delta, _DetailMove mode) {
+    final index = cursorRowIndex;
+    // 커서가 없으면 Page 키도 방향키와 같이 진입점을 고른다.
+    if (index < 0) {
+      _moveRow(delta, mode);
+      return;
+    }
+    final target = pageRowFrom(index, delta);
+    if (target == null || target == index) return;
+    _moveRow(target - index, mode);
+  }
+
   void _moveRow(int delta, _DetailMove mode) {
     _navFocus.requestFocus();
     final list = ref.read(detailRowsProvider).valueOrNull;
@@ -668,52 +701,48 @@ class _FileDetailViewState extends ConsumerState<FileDetailView>
     // 선택(탭)·길게 누르기는 행 전체가 받고, 더블탭·우클릭은 셀마다 받아 그 셀의
     // 태그를 곧바로 고친다(엑셀식 인라인 편집). 편집 대상이 아닌 셀(이름·시스템
     // 태그)의 더블탭·우클릭은 행 동작(파일 열기·셸 메뉴)으로 넘긴다.
-    return EnsureVisibleOnFocus(
-      active: rowCursored,
-      request: cursorReveal,
-      child: Material(
-        color: selected ? scheme.primaryContainer : Colors.transparent,
-        animationDuration: stateChangeDuration,
-        child: InkWell(
-          onTap: () {
-            _navFocus.requestFocus();
-            if (node.id != null) setState(() => _cursorNodeId = node.id);
-            widget.onTapNode(list, index);
-          },
-          onLongPress: widget.onLongPressNode == null
-              ? null
-              : () => widget.onLongPressNode!(list, index),
-          hoverColor: Colors.transparent,
-          // 인라인 편집이 행 안(TextField)에 키보드 포커스를 두는데, Enter·Esc로 편집을
-          // 마치면 포커스 하이라이트 모드가 켜지며 포커스가 이 행으로 되돌아온다. 그때
-          // 행마다 회색 포커스 덧칠이 남아 선택색(primaryContainer)과 뒤섞인다. 선택은
-          // 오직 Material 배경색으로만 보이면 되므로, 행이 포커스를 쥐지도(회색 덧칠도
-          // 나지) 않게 한다(다른 데스크톱 목록·버튼의 잉크 해제와 같은 취지).
-          canRequestFocus: false,
-          focusColor: Colors.transparent,
-          mouseCursor: SystemMouseCursors.basic,
-          // 세로 ListView 항목은 높이가 무한이라 stretch를 쓰면 셀 높이가 무한이 된다.
-          // 셀은 내용 높이에 맡기고, 행 높이는 가장 큰 셀(썸네일 있는 이름 셀)로 정한다.
-          child: Row(
-            children: [
-              for (final (colIndex, col) in columns.indexed)
-                SizedBox(
-                  width: _widthOf(col.widthKey),
-                  child: _cellRing(
-                    rowCursored && colIndex == _cursorCol,
-                    scheme.primary,
-                    _cellGestures(
-                      context,
-                      list,
-                      index,
-                      col,
-                      byFile,
-                      _cell(context, node, col, byFile, scale, selected),
-                    ),
+    return Material(
+      color: selected ? scheme.primaryContainer : Colors.transparent,
+      animationDuration: stateChangeDuration,
+      child: InkWell(
+        onTap: () {
+          _navFocus.requestFocus();
+          if (node.id != null) setState(() => _cursorNodeId = node.id);
+          widget.onTapNode(list, index);
+        },
+        onLongPress: widget.onLongPressNode == null
+            ? null
+            : () => widget.onLongPressNode!(list, index),
+        hoverColor: Colors.transparent,
+        // 인라인 편집이 행 안(TextField)에 키보드 포커스를 두는데, Enter·Esc로 편집을
+        // 마치면 포커스 하이라이트 모드가 켜지며 포커스가 이 행으로 되돌아온다. 그때
+        // 행마다 회색 포커스 덧칠이 남아 선택색(primaryContainer)과 뒤섞인다. 선택은
+        // 오직 Material 배경색으로만 보이면 되므로, 행이 포커스를 쥐지도(회색 덧칠도
+        // 나지) 않게 한다(다른 데스크톱 목록·버튼의 잉크 해제와 같은 취지).
+        canRequestFocus: false,
+        focusColor: Colors.transparent,
+        mouseCursor: SystemMouseCursors.basic,
+        // 세로 ListView 항목은 높이가 무한이라 stretch를 쓰면 셀 높이가 무한이 된다.
+        // 셀은 내용 높이에 맡기고, 행 높이는 가장 큰 셀(썸네일 있는 이름 셀)로 정한다.
+        child: Row(
+          children: [
+            for (final (colIndex, col) in columns.indexed)
+              SizedBox(
+                width: _widthOf(col.widthKey),
+                child: _cellRing(
+                  rowCursored && colIndex == _cursorCol,
+                  scheme.primary,
+                  _cellGestures(
+                    context,
+                    list,
+                    index,
+                    col,
+                    byFile,
+                    _cell(context, node, col, byFile, scale, selected),
                   ),
                 ),
-            ],
-          ),
+              ),
+          ],
         ),
       ),
     );

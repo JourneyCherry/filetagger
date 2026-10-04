@@ -2,6 +2,9 @@ import '../entities/assigned_tag.dart';
 import '../entities/external_tag_command.dart';
 import '../entities/file_node.dart';
 import '../entities/folder_manage_mode.dart';
+import '../entities/node_tag_command.dart';
+import '../entities/system_tag.dart';
+import '../entities/tag_definition.dart';
 import '../entities/tag_value_format.dart';
 import '../entities/tag_value_type.dart';
 import '../repositories/command_environment.dart';
@@ -133,10 +136,10 @@ class ApplyExternalCommands {
     }
 
     final resolved = await _resolveValue(
-      command,
+      command.value,
+      command.operation,
       definition.valueType,
-      index,
-      keywordIndex,
+      link: (raw) => _resolveLink(command, raw, index, keywordIndex),
     );
     final failure = resolved.failure;
     if (failure != null) {
@@ -146,9 +149,126 @@ class ApplyExternalCommands {
         failure.subject,
       );
     }
-    final value = resolved.value;
-    final unresolved = resolved.unresolved;
+    return _write(
+      nodeId,
+      tagId,
+      command.operation,
+      resolved.value,
+      unresolved: resolved.unresolved,
+    );
+  }
 
+  /// 콘솔이 id로 지목한 조작들을 판정한다. 돌려주는 판정은 준 순서 그대로다.
+  ///
+  /// [call]과 **판정 규칙을 함께 쥔다**(값 유형 해석·멱등·시스템 태그 거부). 다른 것은
+  /// 지목뿐이다 — 이쪽은 노드·태그를 id로 바로 짚으므로 경로 정규화도, 디스크 확인도,
+  /// 보류도 없다. 인덱스에 없는 것은 아직 추적하지 않는 것이라 태그를 붙일 자리가 아니다.
+  Future<List<NodeCommandResult>> applyById(
+    List<NodeTagCommand> commands,
+  ) async {
+    if (commands.isEmpty) return const [];
+
+    final nodesById = {
+      for (final node in await nodes.watchAll().first)
+        if (node.id != null) node.id!: node,
+    };
+    final definitionsById = {
+      for (final d in await tags.watchDefinitions().first)
+        if (d.id != null) d.id!: d,
+    };
+
+    final results = <NodeCommandResult>[];
+    for (final command in commands) {
+      results.add(switch (await _applyById(
+        command,
+        nodesById,
+        definitionsById,
+      )) {
+        _Failed(:final reason, :final detail, :final subject) =>
+          NodeCommandRejected(command, reason, detail, subject),
+        // id 지목에는 보류가 없어 나머지는 모두 적용이다.
+        _ => NodeCommandApplied(command),
+      });
+    }
+    return results;
+  }
+
+  Future<_Verdict> _applyById(
+    NodeTagCommand command,
+    Map<int, FileNode> nodesById,
+    Map<int, TagDefinition> definitionsById,
+  ) async {
+    // 연결 끊긴 노드도 받는다 — 디스크와의 연결이 끊겼을 뿐 id는 살아 있는, 아직 추적
+    // 중인 노드다. 경로로 지목하는 [call]이 그것을 거르는 것은 경로가 디스크의 자리를
+    // 뜻하기 때문이다.
+    if (!nodesById.containsKey(command.nodeId)) {
+      return const _Failed(CommandFailureReason.targetMissing);
+    }
+
+    // 시스템 태그는 자동 파생이라 부여 대상이 아니다(이름으로 거르는 [call]과 같은 규칙).
+    if (isSystemTagId(command.tagId)) {
+      return const _Failed(CommandFailureReason.systemTag);
+    }
+    final definition = definitionsById[command.tagId];
+    if (definition == null) {
+      return const _Failed(CommandFailureReason.tagMissing);
+    }
+
+    final resolved = await _resolveValue(
+      command.value,
+      command.operation,
+      definition.valueType,
+      link: (raw) async => _resolveLinkId(command, raw, nodesById),
+    );
+    final failure = resolved.failure;
+    if (failure != null) {
+      return _Failed(
+        CommandFailureReason.invalidValue,
+        failure.detail,
+        failure.subject,
+      );
+    }
+    return _write(
+      command.nodeId,
+      command.tagId,
+      command.operation,
+      resolved.value,
+      unresolved: resolved.unresolved,
+    );
+  }
+
+  /// link 값을 대상 노드 id로 읽는다.
+  ///
+  /// **제거는 대상이 있는지 묻지 않는다** — 가리키던 노드가 지워진 링크(떠 버린 id)를
+  /// 떼어 내는 조작이 막히면 안 된다. 저장값과 같은 꼴로만 맞춰 대조한다.
+  _Resolved _resolveLinkId(
+    NodeTagCommand command,
+    String raw,
+    Map<int, FileNode> nodesById,
+  ) {
+    final id = int.tryParse(raw.trim());
+    if (id == null) {
+      return _Resolved(
+        failure: _ValueFailure(CommandFailureDetail.notNodeId, raw),
+      );
+    }
+    if (command.operation != ExternalCommandOperation.remove &&
+        !nodesById.containsKey(id)) {
+      return const _Resolved(
+        failure: _ValueFailure(CommandFailureDetail.linkTargetMissing),
+      );
+    }
+    return _Resolved(value: '$id');
+  }
+
+  /// 해석을 마친 값을 부여에 적는다. 두 입구([call]·[applyById])가 함께 지난다.
+  Future<_Verdict> _write(
+    int nodeId,
+    int tagId,
+    ExternalCommandOperation operation,
+    String? value, {
+    required bool unresolved,
+  }) async {
     final existing = [
       for (final assigned in await tags.assignmentsOfFile(nodeId))
         if (assigned.tagDefinitionId == tagId) assigned,
@@ -160,7 +280,7 @@ class ApplyExternalCommands {
 
     // 같은 명령이 다시 들어와도 결과가 같도록(외부 앱의 재시도) 이미 그 상태면
     // 아무것도 쓰지 않는다 — 쓸데없는 갱신이 목록 스트림을 흔들지도 않는다.
-    switch (command.operation) {
+    switch (operation) {
       case ExternalCommandOperation.add:
         if (existing.any(same)) return const _Applied();
         await tags.assignToFiles(
@@ -312,13 +432,14 @@ class ApplyExternalCommands {
   ///
   /// [_Resolved.unresolved]는 link에서만 참이 될 수 있다 — 대상을 못 찾았지만
   /// [MissingLinkPolicy.keep]이라 원문을 그대로 남기기로 한 경우다.
+  ///
+  /// link만 지목 수단에 따라 읽는 법이 갈려 [link]로 받는다(경로·이름 또는 노드 id).
   Future<_Resolved> _resolveValue(
-    ExternalTagCommand command,
-    TagValueType type,
-    Map<String, FileNode> index,
-    Map<String, FileNode> keywordIndex,
-  ) async {
-    final raw = command.value;
+    String? raw,
+    ExternalCommandOperation operation,
+    TagValueType type, {
+    required Future<_Resolved> Function(String raw) link,
+  }) async {
     if (raw == null) return const _Resolved();
     switch (type) {
       case TagValueType.label:
@@ -342,11 +463,11 @@ class ApplyExternalCommands {
         }
         return _Resolved(value: dateToStoredValue(parsed));
       case TagValueType.link:
-        return _resolveLink(command, raw, index, keywordIndex);
+        return link(raw);
       case TagValueType.image:
         // 저장값이 불투명한 내용 해시라 외부 앱이 지울 값을 지목할 수 없다 —
         // 이미지 태그의 제거는 언제나 "그 태그를 통째로"다.
-        if (command.operation == ExternalCommandOperation.remove) {
+        if (operation == ExternalCommandOperation.remove) {
           return const _Resolved();
         }
         final key = await environment.registerImage(raw);
@@ -451,6 +572,35 @@ final class CommandRejected extends ExternalCommandResult {
   ///
   /// **어긋난 값 자체는 여기 싣지 않는다** — 명령이 이미 값을 들고 있어 받는 쪽이
   /// 같은 줄에 함께 낸다. 되풀이하면 한 줄에 같은 글자가 두 번 나온다.
+  final String? subject;
+}
+
+/// id로 지목한 조작 하나의 판정. 보류가 없어 둘로만 갈린다 — 인덱스에 없는 것은
+/// 기다릴 것이 아니라 아직 추적하지 않는 것이다.
+sealed class NodeCommandResult {
+  const NodeCommandResult(this.command);
+
+  final NodeTagCommand command;
+}
+
+final class NodeCommandApplied extends NodeCommandResult {
+  const NodeCommandApplied(super.command);
+}
+
+final class NodeCommandRejected extends NodeCommandResult {
+  const NodeCommandRejected(
+    super.command,
+    this.reason, [
+    this.detail,
+    this.subject,
+  ]);
+
+  final CommandFailureReason reason;
+
+  /// [CommandRejected.detail]과 같은 자리.
+  final CommandFailureDetail? detail;
+
+  /// [CommandRejected.subject]와 같은 자리.
   final String? subject;
 }
 

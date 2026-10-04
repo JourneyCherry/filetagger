@@ -4,8 +4,9 @@
 /// 거부되고, `tag add`로 먼저 세우라고 답한다 — 부여하는 자리마다 정의의 성질을 함께
 /// 적게 두면 같은 태그가 부르는 곳에 따라 다른 성질로 태어난다.
 ///
-/// 대상은 **경로 위치인자**로 지목하거나(키워드는 `--keyword`로 이름을 준다),
-/// `--filter`로 **집합을 지목**한다. 조건 문법은 화면의 조건 줄과 같다.
+/// 대상은 **노드 id**로 지목하거나 `--filter`로 **집합을 지목**하고, 태그도 id로
+/// 지목한다. 파일·폴더·키워드를 가르는 옵션은 없다 — id 하나가 종류까지 정확히 짚는다.
+/// 조건 문법은 화면의 조건 줄과 같다.
 library;
 
 import 'dart:io';
@@ -21,12 +22,11 @@ import '../domain/entities/assigned_tag.dart';
 import '../domain/entities/external_tag_command.dart';
 import '../domain/entities/file_node.dart';
 import '../domain/entities/file_tree_node.dart';
+import '../domain/entities/node_tag_command.dart';
 import '../domain/entities/system_tag.dart';
 import '../domain/entities/tag_value_type.dart';
-import '../domain/usecases/apply_external_commands.dart';
 import '../domain/usecases/build_grouped_tree.dart';
 import '../domain/usecases/export_tag_commands.dart';
-import '../domain/usecases/resolve_link_values.dart';
 import '../l10n/console_strings.dart';
 import '../l10n/system_tag_names.dart';
 import 'cli_command.dart';
@@ -56,18 +56,8 @@ class ListCommand extends CliCommandGroup {
 /// 대상을 지목하는 명령들의 공통 앞머리.
 abstract class _TargetCommand extends CliCommand {
   _TargetCommand(super.strings) {
-    argParser.addFlag(
-      _optKeyword,
-      negatable: false,
-      help: strings.optKeywordHelp,
-    );
     addFilterOption(argParser, strings);
   }
-
-  bool get targetIsKeyword => argResults![_optKeyword] as bool;
-
-  ExternalNodeKind get targetKind =>
-      targetIsKeyword ? ExternalNodeKind.keyword : ExternalNodeKind.file;
 
   /// 문법을 물어본 실행인지. **인자 검사보다 앞선다** — 문법을 모르니 묻는 것이라
   /// "인자가 모자란다"를 먼저 내면 답이 되지 않는다.
@@ -75,17 +65,13 @@ abstract class _TargetCommand extends CliCommand {
 
   /// 조건 문법을 내고 끝낸다.
   int emitFilterHelp() {
-    stdout.writeln(filterHelpText(strings, localeName: localeName));
+    stdout.writeln(filterHelpText(strings));
     return exitOk;
   }
 
   /// 조건을 읽어 낸다. 읽지 못한 조각이 있으면 사유를 내고 null을 준다.
   QueryResolved? resolveConditions(WorkspaceQueryData data) {
-    final spec = resolveQuery(
-      argResults!,
-      definitions: data.definitions,
-      localeName: localeName,
-    );
+    final spec = resolveQuery(argResults!, definitions: data.definitions);
     switch (spec) {
       case QueryResolved():
         return spec;
@@ -105,32 +91,24 @@ abstract class _TargetCommand extends CliCommand {
 
 /// 부여를 고치는 명령들의 공통 골격.
 ///
-/// 셋의 차이는 [operation] 하나뿐이다 — 나머지는 모두 같은 [ExternalTagCommand]를
-/// 세워 같은 해석기에 넘긴다. 판정 규칙이 콘솔·명령 파일에 갈라져 있지 않은 것이
-/// 이 배치의 요점이다. **집합 지목도 같다** — 고른 노드마다 명령 하나를 세울 뿐이다.
+/// 셋의 차이는 [operation] 하나뿐이다 — 나머지는 모두 같은 [NodeTagCommand]를 세워
+/// 명령 파일과 같은 해석기에 넘긴다. 판정 규칙이 콘솔·명령 파일에 갈라져 있지 않은
+/// 것이 이 배치의 요점이다. **집합 지목도 같다** — 고른 노드마다 명령 하나를 세울
+/// 뿐이고, 고른 것을 **id 그대로** 넘기므로 키워드든 파일이든 다시 찾을 일이 없다.
+///
+/// 링크 값도 **대상 노드의 id**다. 키워드·경로를 가르거나 없으면 만드는 옵션을 두지
+/// 않는다 — 그 갈래는 이름·경로로 지목하는 명령 파일의 것이다.
 abstract class _WriteCommand extends _TargetCommand {
   _WriteCommand(super.strings) {
-    argParser
-      ..addFlag(
-        _optValueKeyword,
-        negatable: false,
-        help: strings.optValueKeywordHelp,
-      )
-      ..addFlag(
-        _optCreateKeyword,
-        negatable: false,
-        help: strings.optCreateKeywordHelp,
-      )
-      ..addFlag(_optKeepLink, negatable: false, help: strings.optKeepLinkHelp);
-    addAutoScanOption(argParser, strings);
+    addAutoScanOption(argParser, strings, help: strings.optScanFirstHelp);
   }
 
   ExternalCommandOperation get operation;
 
   @override
   String get invocation {
-    final tail = '<${strings.tokenTag}> [${strings.tokenValue}]';
-    return '$executableName list $name <${strings.tokenTarget}> $tail\n'
+    final tail = '<${strings.tokenTagId}> [${strings.tokenValue}]';
+    return '$executableName list $name <${strings.tokenNodeId}> $tail\n'
         '       $executableName list $name'
         ' --$optFilter <${strings.tokenCondition}> $tail';
   }
@@ -143,22 +121,23 @@ abstract class _WriteCommand extends _TargetCommand {
     final byFilter = argResults!.wasParsed(optFilter);
     final wanted = byFilter ? 1 : 2;
     if (rest.length < wanted || rest.length > wanted + 1) {
-      usageException(byFilter ? strings.needTagName : strings.needTargetAndTag);
-    }
-    if (byFilter && targetIsKeyword) {
-      usageException(strings.keywordWithFilter);
+      usageException(byFilter ? strings.needTagId : strings.needNodeAndTag);
     }
 
-    final tagName = rest[wanted - 1];
+    final nodeId = byFilter ? null : parseId(rest.first);
+    final tagId = parseId(rest[wanted - 1]);
     final value = rest.length > wanted ? rest[wanted] : null;
 
     return withWorkspace((root, db) async {
-      final List<String> targets;
-      if (byFilter) {
-        // 조건은 **인덱스**를 딛는다. 훑기로 했다면 고르기 전에 훑어야 새 파일이
-        // 후보에 든다 — 보류를 보고 훑는 뒤늦은 길로는 애초에 고르지 못한 것을
-        // 되찾을 수 없다.
-        if (autoScan) await scanWorkspace(root, db);
+      // 인덱스에 없는 것은 아직 추적하지 않는 것이라 태그를 붙일 자리가 아니다 —
+      // 보류가 없으므로 훑기로 했다면 **손대기 전에** 훑는다. 조건도 그래야 새 파일이
+      // 후보에 든다.
+      if (autoScan && !await scanWorkspace(root, db)) return exitIoError;
+
+      final List<int> targets;
+      if (nodeId != null) {
+        targets = [nodeId];
+      } else {
         final data = await loadQueryData(db, localeName: localeName);
         final conditions = resolveConditions(data);
         if (conditions == null) return exitUsage;
@@ -168,50 +147,33 @@ abstract class _WriteCommand extends _TargetCommand {
         if (chosen.isEmpty) {
           return fail(exitRejected, ConsoleFailure.noMatch, strings.noMatch);
         }
-        targets = [for (final node in chosen) node.path];
-      } else {
-        targets = [rest.first];
+        targets = [for (final node in chosen) node.id!];
       }
 
-      final commands = [
-        for (final target in targets)
-          ExternalTagCommand(
-            targetPath: target,
-            tagName: tagName,
-            operation: operation,
-            value: value,
-            // 조건으로 고른 것은 인덱스에 이미 있는 노드라, 키워드도 제 경로(이름)로
-            // 그대로 찾힌다.
-            targetKind: byFilter ? ExternalNodeKind.file : targetKind,
-            valueKind: (argResults![_optValueKeyword] as bool)
-                ? ExternalNodeKind.keyword
-                : ExternalNodeKind.file,
-            missingKeyword: (argResults![_optCreateKeyword] as bool)
-                ? MissingKeywordPolicy.create
-                : MissingKeywordPolicy.fail,
-            missingLink: (argResults![_optKeepLink] as bool)
-                ? MissingLinkPolicy.keep
-                : MissingLinkPolicy.fail,
-          ),
-      ];
-
-      final results = await applyCommandsScanningIfHeld(
+      final results = await applyNodeCommands(
         root,
         db,
-        commands,
+        [
+          for (final target in targets)
+            NodeTagCommand(
+              nodeId: target,
+              tagId: tagId,
+              operation: operation,
+              value: value,
+            ),
+        ],
         // 상대 이미지 경로는 명령을 친 사람이 서 있는 자리를 기준으로 푼다.
         imageBaseDir: Directory.current.path,
       );
-      return report(results);
+      return reportNodes(results);
     });
   }
 
-  /// 조건에 걸린 노드들.
-  ///
-  /// 연결 끊김(미싱) 노드는 뺀다 — 디스크에 없는 것이라 해석기가 어차피 거부한다.
+  /// 조건에 걸린 노드들. 연결 끊긴 노드도 든다 — 조회(`show`)가 고르는 것과 같은
+  /// 집합이어야, 본 목록이 그대로 손댈 목록이 된다.
   List<FileNode> _select(WorkspaceQueryData data, QueryResolved conditions) => [
     for (final node in data.nodes)
-      if (!node.isMissing &&
+      if (node.id != null &&
           conditions.filter.matches(
             data.assignmentsByFile[node.id] ?? const [],
           ))
@@ -284,7 +246,7 @@ class _ListShowCommand extends _TargetCommand {
 
   @override
   String get invocation =>
-      '$executableName list show <${strings.tokenTarget}>\n'
+      '$executableName list show <${strings.tokenNodeId}>\n'
       '       $executableName list show'
       ' [--$optFilter <${strings.tokenCondition}>]'
       ' [--$optSort <${strings.tokenCriterion}>]'
@@ -328,9 +290,7 @@ class _ListShowCommand extends _TargetCommand {
     if (rest.isNotEmpty && hasConditions) {
       usageException(strings.targetOrFilter);
     }
-    if (rest.isEmpty && targetIsKeyword) {
-      usageException(strings.keywordWithFilter);
-    }
+    final nodeId = rest.isEmpty ? null : parseId(rest.first);
 
     final spec = resolveWindow(argResults!, strings);
     if (spec case WindowUnreadable(:final message)) {
@@ -339,8 +299,8 @@ class _ListShowCommand extends _TargetCommand {
     final window = (spec as WindowResolved).window;
 
     return withWorkspace((root, db) async {
-      if (rest.isEmpty) return _showSet(root, db, window);
-      return _showOne(root, db, rest.first, window);
+      if (nodeId == null) return _showSet(root, db, window);
+      return _showOne(root, db, nodeId, window);
     });
   }
 
@@ -351,47 +311,26 @@ class _ListShowCommand extends _TargetCommand {
   Future<int> _showOne(
     String root,
     AppDatabase db,
-    String raw,
+    int id,
     OutputWindow window,
   ) async {
-    final nodes = DriftFileNodeRepository(db);
     final tags = DriftTagRepository(db);
-    final index = await nodes.indexByPath();
-    final keywords = await nodes.keywordIndexByName();
+    final nodesById = {
+      for (final n in await DriftFileNodeRepository(db).watchAll().first)
+        if (n.id != null) n.id!: n,
+    };
 
-    final FileNode? node;
-    if (targetIsKeyword) {
-      node = keywords[raw];
-    } else {
-      final path = normalizeWorkspaceRelPath(raw);
-      node = path == null ? null : index[path];
-    }
-    final id = node?.id;
-    if (node == null || id == null) {
-      // 이름은 맞는데 갈래를 지목하지 않은 것과 정말 없는 것을 가른다 — 키워드는 경로
-      // 계층 밖이라 같은 이름의 파일과 서로를 밀어내지 않는다. "없다"로만 답하면 부르는
-      // 쪽은 있는 것을 두고 엉뚱한 데를 찾는다.
-      if (!targetIsKeyword && keywords.containsKey(raw)) {
-        return fail(
-          exitRejected,
-          ConsoleFailure.keywordWithSameName,
-          strings.keywordWithSameName(raw, '--$_optKeyword'),
-          subject: raw,
-        );
-      }
+    final node = nodesById[id];
+    if (node == null) {
       return fail(
         exitRejected,
         ConsoleFailure.noSuchTarget,
-        strings.noSuchTarget(raw),
-        subject: raw,
+        strings.noSuchNode('$id'),
+        subject: '$id',
       );
     }
 
     final stored = {id: await tags.assignmentsOfFile(id)};
-    final nodesById = {
-      for (final n in [...index.values, ...keywords.values])
-        if (n.id != null) n.id!: n,
-    };
 
     if (asExport) {
       // 데려온 키워드의 **부여도 읽어야** 그 키워드가 또 가리키는 것을 따라갈 수
@@ -430,12 +369,9 @@ class _ListShowCommand extends _TargetCommand {
       );
     }
 
-    // 링크는 저장은 대상 id로, 보이는 것은 대상 **이름**이다(화면과 같은 해석).
-    final resolved = resolveLinkAssignments(
-      stored,
-      (raw) => nodesById[int.tryParse(raw)]?.name,
-    )[id];
-    final own = resolved ?? const <AssignedTag>[];
+    // 링크 값은 **대상 id 그대로** 낸다 — 콘솔은 노드를 id로 지목하므로, 보이는 값이
+    // 곧 `list delete`에 줄 값이어야 한다. 화면처럼 이름으로 풀지 않는다.
+    final own = rawLinkAssignments(stored[id]!, nodesById.keys.toSet());
 
     // 시스템 태그는 저장된 것이 아니라 **여기서 계산해** 낸다.
     final system = includeSystem
@@ -481,11 +417,12 @@ class _ListShowCommand extends _TargetCommand {
     if (conditions == null) return exitUsage;
 
     // 그룹이 비어 있으면 정렬된 평면 목록이 나오므로, 두 모양을 한 길로 만든다.
+    //
+    // 연결 끊긴 노드도 낸다 — 아직 추적 중인 노드라 화면 목록에도 남아 있고, 그 id를
+    // 알아야 `node delete`로 지울 수 있다. 연결 여부는 따로 싣지 않는다 — 시스템 태그
+    // '연결 끊김'이 조건으로도, 노드 하나의 조회로도 그것을 낸다.
     final tree = const BuildGroupedTree()(
-      files: [
-        for (final node in data.nodes)
-          if (!node.isMissing) node,
-      ],
+      files: data.nodes,
       assignmentsByFile: data.assignmentsByFile,
       filter: conditions.filter,
       grouping: conditions.grouping,
@@ -622,10 +559,10 @@ class _ListShowCommand extends _TargetCommand {
     for (final item in items) {
       switch (item) {
         case FileTreeNode(:final node):
-          // 이름이 아니라 **경로 전부**를 낸다 — 들여쓰기가 구조를 보이고, 줄 하나가
-          // 그대로 다음 명령의 인자가 된다. id는 그 뒤에 붙어 앞자리를 밀지 않는다.
+          // **id를 맨 앞에** 둔다 — 다음 명령이 받는 인자가 id라, 줄의 첫 칸을 집으면
+          // 그대로 넘길 수 있다. 경로는 사람이 알아보는 자리다.
           stdout.writeln(
-            '$indent${node.path}\t${node.id ?? strings.labelNone}',
+            '$indent${node.id ?? strings.labelNone}\t${node.path}',
           );
         case GroupHeaderNode(
           :final tagDefinitionId,
@@ -732,10 +669,6 @@ Set<String> referencedImageKeys(
     if (c.value != null) c.value!,
 });
 
-const String _optKeyword = 'keyword';
-const String _optValueKeyword = 'value-keyword';
-const String _optCreateKeyword = 'create-keyword';
-const String _optKeepLink = 'keep-link';
 const String _optSystem = 'system';
 const String _optExport = 'export';
 const String _optExportTo = 'export-to';

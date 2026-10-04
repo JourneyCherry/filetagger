@@ -58,6 +58,10 @@ int exitCodeFor(List<ExternalCommandResult> results) {
   return held ? exitHeld : exitOk;
 }
 
+/// id로 지목한 판정 묶음의 종료 코드. 보류가 없어 거부가 하나라도 있으면 거부다.
+int exitCodeForNodes(List<NodeCommandResult> results) =>
+    results.any((r) => r is NodeCommandRejected) ? exitRejected : exitOk;
+
 // ── 명령이 서기도 전에 끝난 실패 ──
 
 /// 콘솔이 낸 실패의 갈래.
@@ -97,8 +101,14 @@ enum ConsoleFailure {
   /// 인덱스에 그 대상이 없다.
   noSuchTarget,
 
-  /// 그 경로의 대상은 없지만 같은 이름의 키워드가 있다. 종류를 지목하면 서는 자리다.
-  keywordWithSameName,
+  /// 키워드만 받는 조작에 다른 종류의 노드를 지목했다.
+  notKeyword,
+
+  /// 디스크에 있는 노드를 지우려 했다. 지울 수 있는 것은 키워드와 연결 끊긴 노드뿐이다.
+  nodeConnected,
+
+  /// 키워드 이름 규칙에 어긋난다. [subject]가 어긋난 갈래를 싣는다.
+  keywordNameInvalid,
 
   /// 시스템 태그는 콘솔이 다루지 않는다.
   systemTag,
@@ -106,7 +116,7 @@ enum ConsoleFailure {
   /// 그 이름의 태그가 없다.
   tagMissing,
 
-  /// 옮겨 갈 이름을 이미 다른 태그가 쓰고 있다.
+  /// 옮겨 갈 이름을 이미 다른 태그(또는 키워드)가 쓰고 있다.
   nameTaken,
 
   /// 같은 이름의 태그가 다른 값 유형으로 이미 있다.
@@ -159,6 +169,31 @@ Map<String, dynamic> resultToJson(ExternalCommandResult result) => {
     },
 };
 
+/// id로 지목한 판정 하나의 기계용 표현. 지목한 것과 결과를 함께 싣는다.
+Map<String, dynamic> nodeResultToJson(NodeCommandResult result) {
+  final command = result.command;
+  return {
+    kNode: command.nodeId,
+    kTag: command.tagId,
+    kOp: command.operation.name,
+    if (command.value != null) kValue: command.value,
+    kResult: switch (result) {
+      NodeCommandApplied() => resultApplied,
+      NodeCommandRejected() => resultRejected,
+    },
+    if (result case NodeCommandRejected(
+      :final reason,
+      :final detail,
+      :final subject,
+    ))
+      kFailure: {
+        kReason: reason.name,
+        if (detail != null) kDetail: detail.name,
+        if (subject != null) kSubject: subject,
+      },
+  };
+}
+
 /// 명령으로 읽어 내지 못한 항목의 기계용 표현.
 Map<String, dynamic> unreadableToJson(UnreadableCommand record) => {
   kResult: resultUnreadable,
@@ -182,6 +217,31 @@ String resultLine(ExternalCommandResult result, ConsoleStrings strings) {
       '${strings.markRejected}\t$target\t${reason.name}'
           '${detail == null ? '' : ' — ${branchLabel(detail.name, subject)}'}',
   };
+}
+
+/// id로 지목한 판정 하나의 사람용 한 줄. 모양은 [resultLine]과 같다.
+String nodeResultLine(NodeCommandResult result, ConsoleStrings strings) {
+  final command = result.command;
+  final value = command.value;
+  final target =
+      '${command.nodeId}\t${command.tagId}'
+      '${value == null ? '' : '=$value'}';
+  return switch (result) {
+    NodeCommandApplied() => '${strings.markApplied}\t$target',
+    NodeCommandRejected(:final reason, :final detail, :final subject) =>
+      '${strings.markRejected}\t$target\t${reason.name}'
+          '${detail == null ? '' : ' — ${branchLabel(detail.name, subject)}'}',
+  };
+}
+
+/// id로 지목한 판정 묶음의 갯수 줄. 보류가 없는 자리라 그 칸을 두지 않는다.
+String nodeSummaryLine(
+  List<NodeCommandResult> results,
+  ConsoleStrings strings,
+) {
+  final rejected = results.whereType<NodeCommandRejected>().length;
+  return '${strings.markApplied} ${results.length - rejected}'
+      ' · ${strings.markRejected} $rejected';
 }
 
 /// 명령으로 읽어 내지도 못한 항목의 사람용 한 줄.
@@ -230,6 +290,13 @@ const String kFailure = 'failure';
 const String kReason = 'reason';
 const String kDetail = 'detail';
 const String kSubject = 'subject';
+
+// id로 지목한 판정이 쓰는 키. 명령 파일의 키(`path`·`tag`)와 뜻이 달라, 같은 이름을
+// 쓰는 `tag`도 여기서는 이름이 아니라 id를 담는다.
+const String kNode = 'node';
+const String kTag = 'tag';
+const String kOp = 'op';
+const String kValue = 'value';
 
 const String resultApplied = 'applied';
 const String resultHeld = 'held';

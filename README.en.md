@@ -122,19 +122,23 @@ use a symlink or a wrapper script instead of copying the executable.
 #### Commands
 
 The surface splits into **nouns and verbs**. `tag` handles tag **definitions**,
-`list` handles the **assignments** on files, and both take the same four verbs.
+`list` handles the **assignments** on nodes, and `node` handles **the nodes
+themselves** (keywords and disconnected nodes).
 
 | Command | What it does |
 | --- | --- |
 | `tag add <name> <value type>` | Creates a tag definition. Leaves it alone if one of the same name and value type is already there |
-| `tag modify <name>` | Changes the name, value type, multi-value permission, or color (only what you write changes) |
-| `tag delete <name>` | Deletes a tag definition, and its assignments with it |
-| `tag show [name]` | Lists the tag definitions **you created**. Give a name for just that one |
-| `list add <target> <tag> [value]` | Assigns a tag. On a tag that allows multiple values, one more value is added |
-| `list modify <target> <tag> [value]` | Clears that tag's existing assignments and leaves the one value given |
-| `list delete <target> <tag> [value]` | Detaches an assignment. With a value, **only the assignments of that value**; without one, the whole tag |
-| `list show <target>` | Lists the tags attached to the target |
-| `list show --filter <condition>` | Lists the **targets** the condition catches (`--sort` and `--group` order and group them) |
+| `tag modify <tag id>` | Changes the name, value type, multi-value permission, or color (only what you write changes) |
+| `tag delete <tag id>` | Deletes a tag definition, and its assignments with it |
+| `tag show [tag id]` | Lists the tag definitions **you created**. Give an id for just that one |
+| `list add <node id> <tag id> [value]` | Assigns a tag. On a tag that allows multiple values, one more value is added |
+| `list modify <node id> <tag id> [value]` | Clears that tag's existing assignments and leaves the one value given |
+| `list delete <node id> <tag id> [value]` | Detaches an assignment. With a value, **only the assignments of that value**; without one, the whole tag |
+| `list show <node id>` | Lists the tags attached to the node |
+| `list show --filter <condition>` | Lists the **nodes** the condition catches (`--sort` and `--group` order and group them) |
+| `node add <keyword name>` | Creates a keyword. If one by that name is already there, leaves it and prints its id |
+| `node modify <node id> <new name>` | Renames a keyword |
+| `node delete <node id>...` | Deletes keywords or **disconnected nodes** |
 | `scan` | Walks the managed folder and brings the index up to date |
 | `import <file>` | Reads an exported command file and applies it as written |
 | `image <image file>` | Registers an outside image in the cache and prints its cache key |
@@ -144,16 +148,49 @@ The surface splits into **nouns and verbs**. `tag` handles tag **definitions**,
 | `config set <key> <value>` | Writes one console setting |
 | `config unset <key>` | Removes one console setting |
 
-`<target>` is a **path relative to the managed folder** (a keyword name if
-`--keyword` is given). Instead of naming targets one at a time, `--filter` names a
-**set** — and then the positional arguments shift by one
-(`list add --filter "<condition>" <tag> [value]`).
+#### Nodes and tags are named by id
+
+The console names its targets **by id, not by path or name**. `list show --filter`
+prints node ids and `tag show` prints tag ids.
+
+- **An id sticks to its target.** It points at the same node through scans, through a
+  rename or a move made in the app, and a deleted id is never handed out again. So
+  what gets changed is exact, and a stale id fails as "not found" instead of hitting
+  something else.
+- **It works in a shell that cannot pass Unicode.**
+- There is no option telling files, folders, and keywords apart — one id pins the
+  kind down as well.
+- **A link tag's value is the target node's id too.** `list show <node id>` prints
+  link values as the target id as well, so what you see can go straight into
+  `list delete`.
+- **Tags alone can also be found with `--name <name>`** (`tag modify|delete|show`).
+  Unlike nodes there is no condition to pick them out with, and tag names never
+  collide. It cannot be given together with an id.
+
+Instead of naming nodes one at a time, `--filter` names a **set** — and then the
+positional arguments shift by one (`list add --filter "<condition>" <tag id> [value]`).
+Keywords the condition catches get the tag just the same.
+
+**A file that is not in the index cannot be tagged.** It is not tracked yet, so it has
+no id — run `scan` first.
+
+**Disconnected nodes** (gone from disk but still tracked) can be tagged, changed, and
+untagged like any other node — only the link to disk is broken; the id is alive.
+`--filter` picks them too. Whether a node is disconnected shows as the system tag
+**`Disconnected`** — it appears among the system tag rows of `list show <node id>`, and
+a condition can gather them (`list show --filter '\-12'` — conditions name tags by id too, see the conditions section).
+To clean them up, `node delete` them.
+
+Only **command files** (`import`) name things by path and name — the format has to
+travel to another managed folder, so it cannot carry ids that mean something only in
+this folder's database.
 
 **`tag add` is the only way in for creating a tag.** `list` refuses a tag that does
 not exist — writing "create it if missing" into every assignment would let the same
 tag be born with different properties (value type, multi-value permission) depending
 on where it was called from. `tag add` does nothing and succeeds when the same name
 and value type are already there, so it can simply sit at the top of a script.
+**`node add` is likewise the only way in for creating a keyword**, under the same rule.
 
 The value types are `label` `text` `number` `date` `link` `image`.
 
@@ -161,6 +198,17 @@ The value types are `label` `text` `number` `date` `link` `image`.
 file, so they can be neither created nor changed, and columns like the assignment
 count carry no meaning for them. `systemtags` prints that list — the values are held
 in code, so it answers from anywhere, **without opening a managed folder**.
+
+#### Deleting nodes (`node delete`)
+
+Only **keywords and disconnected nodes** can be deleted. Files and folders on disk are
+refused — the next scan would bring them back under a new id, and only the tags they
+carried in the meantime would be lost.
+
+- Assignments on a deleted node go with it.
+- **Links from other nodes to a deleted node stay, as unresolved links.** The result
+  line reports how many.
+- Several ids can be given, and **if any one is refused, nothing is deleted.**
 
 #### Options
 
@@ -173,23 +221,17 @@ managed folder).
 | `--json` | Output for machines to read rather than people |
 | `--lang <language>` | The language the console prints in. Beats the settings |
 
-**The commands that judge** (`list add`, `list modify`, `list delete`, `import`) can
-scan on their own when the index does not know the target.
-
-| Option | Meaning |
-| --- | --- |
-| `--auto-scan` | Scan once and judge again when the index does not know the target |
-
-**The commands that print a table** (`tag show`, `list show <target>`, `systemtags`,
+**The commands that print a table** (`tag show`, `list show <node id>`, `systemtags`,
 `config show`) name the columns on the first line. Machine output (`--json`) does not
 get one — its keys already do that — and neither does `list show --filter`, whose
-lines are meant to be the next command's arguments. Strip it in a pipe with
+first column is meant to be the next command's argument. Strip it in a pipe with
 `tail -n +2`.
 
-`tag add` · `tag modify`:
+`tag add` · `tag modify` · `tag delete` · `tag show`:
 
 | Option | Meaning |
 | --- | --- |
+| `--name <name>` | (modify, delete, show) Names the tag by name instead of id |
 | `--multiple` | Lets the tag be assigned to one file more than once |
 | `--color <#RRGGBB>` | The chip color |
 | `--rename <new name>` | (modify) Renames the tag |
@@ -200,14 +242,16 @@ lines are meant to be the next command's arguments. Strip it in a pipe with
 
 | Option | Meaning |
 | --- | --- |
-| `--keyword` | Reads the target as a keyword name rather than a path |
-| `--value-keyword` | Reads a link value as a keyword name rather than a path |
-| `--create-keyword` | Creates the named keyword if it is missing and carries on |
-| `--keep-link` | Keeps the text as an unresolved link when the link target cannot be found |
-| `--filter <condition>` | Applies to every target the condition catches |
-| `--auto-scan` | Scans once and judges again when the index does not know the target |
+| `--filter <condition>` | Applies to every node the condition catches |
+| `--auto-scan` | (add, modify, delete) Scans the managed folder once before touching anything |
 | `--sort <keys>` · `--group <keys>` | (show) Orders the output and groups it |
 | `--system` / `--no-system` | (show) Whether to include the derived system tags |
+
+`import`:
+
+| Option | Meaning |
+| --- | --- |
+| `--auto-scan` | Scans once and judges again when the index does not know the target |
 
 **The querying commands** (`tag show`, `list show`, `systemtags`) can cap how much
 they print.
@@ -227,26 +271,23 @@ output is grouped (`--group`), what gets counted is the **top-level rows**.
 
 `--help` prints the full list.
 
-#### Attaching without scanning first (`--auto-scan`)
+#### Attaching without calling scan separately (`--auto-scan`)
 
-The console never walks the folder unless told to, so tagging a file you just created
-ends as a **hold** (exit code `75` — "run scan first"). With `--auto-scan` it walks
-once at that point and judges the same command again.
+The console never walks the folder unless told to. Give `list`'s writing commands
+`--auto-scan` and they walk once **before touching anything** — a file just created
+becomes a candidate for `--filter`, and a node gone from disk turns disconnected.
 
 ```bash
-# create a file and tag it right away (without calling scan separately)
-filetagger_cli -C ~/pictures list add 2026/new.png source pixiv --auto-scan
+# create files and tag them by condition right away with tag 3 (no separate scan)
+filetagger_cli -C ~/pictures list add --filter '\-3==png' 3 pixiv --auto-scan
 ```
 
-- **It only fires on holds.** A rejection catches in the same place after a scan, and
-  a condition that caught nothing is the condition's answer, not a reason to walk. The
-  one exception is `--filter`, which walks **before** choosing — conditions stand on
-  the index, so a later walk cannot recover what was never picked.
-- **It judges again only once.** A second hold is not a race but a place a walk does
-  not reach, so repeating would give the same answer.
+In `import` it means something slightly different — a command file names things by
+path, so a target the index does not know becomes a **hold** (exit code `75`), and
+`--auto-scan` walks once at that point and judges again. It judges again only once.
 
-A full scan is expensive, so it is **not the default**. A script that touches many
-files is far better off calling `scan` once and attaching the rest.
+A full scan is expensive, so it is **not the default**. A script that runs many
+commands is far better off calling `scan` once and attaching the rest.
 
 #### Console settings (`config`)
 
@@ -323,27 +364,30 @@ system tag names of any supported language.
 
 #### Conditions — choosing, ordering, grouping
 
-The condition grammar is **the same as the condition bar on screen.** Filter, sort,
-and group text built in the toolbar can be pasted straight across.
+The condition grammar is **the same as the condition bar on screen, except that tags
+are written by id, not by name** — the same rule as naming nodes and tags. Link values
+are compared by target node id as well.
 
 | Option | How to write it |
 | --- | --- |
-| `--filter` | `artist==john -rating<3` — a tag name followed by `==` `!=` `<` `<=` `>` `>=` `~` (contains) `!~`. A bare name means "is attached", and a leading `-` excludes |
-| `--sort` | `rating artist` — earlier keys win. A leading `-` on a name sorts descending, `?` randomly |
-| `--group` | `artist "Folder hierarchy"` — buckets by tag value, and groups by folder hierarchy |
+| `--filter` | `1==john -2<3` — a tag id followed by `==` `!=` `<` `<=` `>` `>=` `~` (contains) `!~`. A bare id means "is attached", and a leading `-` excludes |
+| `--sort` | `2 1` — earlier keys win. A leading `-` on an id sorts descending, `?` randomly |
+| `--group` | `1 \-100` — buckets by tag value, and `\-100` (folder hierarchy) groups by folder |
 
-- **Quote a name that contains a space** (`"Image width">1000`). This is where the
-  condition grammar's own quoting sits on top of the shell's.
+- **System tag ids are negative** (`systemtags` prints them). A leading `-` reads as
+  exclude/descending, so put `\` before a negative id or wrap it in quotes —
+  `\-3==jpg` or `"-3"==jpg`. To exclude or sort descending, add one more `-` in front
+  (`-\-7`). In a shell, single quotes pass the `\` through untouched.
 - **A single fragment that cannot be read rejects the whole command** (exit code
   `64`). Dropping a typo silently would run the command over an inverted set — one
-  `-` falling off `-rating<3` is enough.
+  `-` falling off `-2<3` is enough. A fragment written with a name lands here too.
 - **When the condition catches nothing**, a writing command ends as a rejection
   (exit code `65`).
 
 **System tags** (size, extension, modification time, image dimensions, and so on)
 are not stored tags but values derived from the file, computed on the spot when they
-are asked for. They are always available to conditions, and their names are read in
-any supported language. `systemtags` shows the list and their properties.
+are asked for. They are always available to conditions. `systemtags` shows the list
+with their ids and properties, and `--filter-help` prints the whole grammar.
 
 #### Scanning only happens when you ask
 
@@ -351,10 +395,10 @@ any supported language. `systemtags` shows the list and their properties.
 behind your back — walking a whole folder is not what attaching one tag should cost,
 and when to walk it is the caller's decision.
 
-So a file **the index does not know yet** (one just created, say) does not get the
-tag, and the answer is not a rejection but "not yet" (exit code `75`). Run `scan`
-first, or wait for the scan the app runs when it opens the folder or notices a
-file-system change, and it goes through.
+So a file **the index does not know yet** (one just created, say) has no id, and the
+console cannot name it. Run `scan` first, or wait for the scan the app runs when it
+opens the folder or notices a file-system change. Only command files (`import`), which
+name things by path, answer "not yet" instead of rejecting (exit code `75`).
 
 Full scans **may overlap.** A scan decides that "a node not observed is a node that is
 gone", and that decision also looks at when each node was last observed — if someone
@@ -376,9 +420,9 @@ the content) inside the managed folder's cache. A lone string in the value posit
 therefore cannot say whether it means "the path of an outside file" or "a key that is
 already registered" — and the two are told apart **by the command name**.
 
-- `list add <target> <image tag> <image file>` — takes the **path** of an outside
-  file and registers it as well. A relative path is resolved against where the
-  command was typed.
+- `list add <node id> <image tag id> <image file>` — takes the **path** of an
+  outside file and registers it as well. A relative path is resolved against where
+  the command was typed.
 - `image <image file>` — only registers, and prints the cache key along with a path
   relative to the managed folder. Use it when **only the key is wanted**, as when
   writing a command file by hand.
@@ -389,16 +433,17 @@ By default the output is shaped for reading in a console, with columns separated
 tabs (`cut` and `awk` can pick them out). `--json` prints JSON instead, shaped for an
 external tool or an AI to take the result and act on it.
 
-- `list show <target>` is **the same command list as an export**, so it can be
-  carried straight over to another managed folder. System tags cannot be assigned
-  from outside, so **they are left out of the machine-readable form** (the
-  human-readable one shows them); `--system` flips that.
-- `list show --filter …` prints **targets, not tags** — one line goes straight into
-  the next command as an argument. `--group` makes an indented tree, but every line
-  still carries the whole path.
-- A write result is that command with `result` attached (and `failure` if it was
-  rejected), and it is **an array even for a single entry** — so the receiving side
-  never has to tell shapes apart by count.
+- `list show <node id>` prints the tags on the node. Link values are **the target id
+  as is**, marked unresolved when no node has that id. System tags come along too;
+  `--no-system` leaves them out. With `--export` it prints **a command list that can
+  be carried to another managed folder** (naming things by path and name).
+- `list show --filter …` prints **nodes, not tags** — each line is the id and the
+  path, and the first column goes straight into the next command as an argument.
+  `--group` makes an indented tree. Disconnected nodes come along too; pick them out
+  or check them with the `Disconnected` system tag.
+- A write result is what was named (`node`, `tag`, `op`, `value`) with `result`
+  attached (and `failure` if it was rejected), and it is **an array even for a single
+  entry** — so the receiving side never has to tell shapes apart by count.
 
 #### Exit codes
 
@@ -411,7 +456,7 @@ external tool or an AI to take the result and act on it.
 | `65` | The command was rejected (no such tag, a value type mismatch, and so on — the reason comes with it) |
 | `66` | Not a managed folder |
 | `74` | A file could not be read or written |
-| `75` | **Not yet** — the index does not know the target. `scan` has to run first |
+| `75` | **Not yet** — the index does not know a command file's target. `scan` has to run first |
 
 In `import`, which handles many entries at once, **a rejection outranks a hold** — a
 hold stands once it is fed back after a scan, while a rejection would catch on the
@@ -420,19 +465,31 @@ same spot again.
 #### Examples
 
 ```bash
-# Set the tags up (leaves them alone if they are already there)
+# Set the tags up (leaves them alone if they are already there). The id ends each line
 filetagger_cli -C ~/pictures tag add source text
 filetagger_cli -C ~/pictures tag add artist link
 
-# Put a newly created file into the index and attach a tag
+# Find a tag's id by name
+filetagger_cli -C ~/pictures tag show --name source
+
+# Put a newly created file into the index and find its node id
 filetagger_cli -C ~/pictures scan
-filetagger_cli -C ~/pictures list add 2026/new.png source pixiv
+filetagger_cli -C ~/pictures list show --filter '\-5==new.png'
 
-# Link it to an artist keyword (creating the keyword if it is missing)
-filetagger_cli -C ~/pictures list add 2026/new.png artist john --value-keyword --create-keyword
+# Attach tag 3 (source) to node 12
+filetagger_cli -C ~/pictures list add 12 3 pixiv
 
-# Read the attached tags back as a command list
-filetagger_cli -C ~/pictures list show 2026/new.png --json
+# Create an artist keyword (prints its id if it already exists) and link it with tag 4 (artist) — a link value is a node id
+filetagger_cli -C ~/pictures node add john
+filetagger_cli -C ~/pictures list add 12 4 40
+
+# Read the attached tags / print them as a command list for another managed folder
+filetagger_cli -C ~/pictures list show 12
+filetagger_cli -C ~/pictures list show 12 --export
+
+# Rename a keyword, and delete one no longer needed
+filetagger_cli -C ~/pictures node modify 40 johnny
+filetagger_cli -C ~/pictures node delete 40
 
 # Check the system tag names available to conditions (no folder needed)
 filetagger_cli systemtags
@@ -441,16 +498,18 @@ filetagger_cli systemtags
 filetagger_cli config set lang en
 
 # Look at just the five most recently modified
-filetagger_cli -C ~/pictures list show --sort '-Modified' --top 5
+filetagger_cli -C ~/pictures list show --sort '-\-2' --top 5
 
 # Look at what a condition catches (jpgs rated 4 or higher, highest first)
-filetagger_cli -C ~/pictures list show --filter 'rating>=4 Extension==jpg' --sort '-rating'
+filetagger_cli -C ~/pictures list show --filter '7>=4 \-3==jpg' --sort '-7'
 
-# Attach a tag to everything the condition catches
-filetagger_cli -C ~/pictures list add --filter 'artist==john' favorite
+# Attach tag 5 (favorite) to everything the condition catches
+filetagger_cli -C ~/pictures list add --filter '4==40' 5
 
-# Hand what the condition catches to another tool
-filetagger_cli -C ~/pictures list show --filter 'Extension==png' | while read -r p; do echo "$p"; done
+# Take just the ids of what the condition catches and handle them one by one
+filetagger_cli -C ~/pictures list show --filter '\-3==png' | cut -f1 | while read -r id; do
+  filetagger_cli -C ~/pictures list show "$id"
+done
 
 # Take in tags someone else exported
 filetagger_cli -C ~/pictures import ~/received/filetagger-20260904.json

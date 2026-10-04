@@ -18,6 +18,7 @@ import '../data/scanner/serial_workspace_scan.dart';
 import '../data/settings/console_settings_store.dart';
 import '../data/settings/view_settings_store.dart';
 import '../domain/entities/external_tag_command.dart';
+import '../domain/entities/node_tag_command.dart';
 import '../domain/repositories/workspace_scanner.dart';
 import '../domain/usecases/apply_external_commands.dart';
 import '../l10n/console_strings.dart';
@@ -56,6 +57,17 @@ abstract class CliCommand extends Command<int> with CliOutput {
 
   /// 위치 인자들. 옵션을 걷어낸 나머지다.
   List<String> get rest => argResults!.rest;
+
+  /// 위치 인자 하나를 id로 읽는다. 정수가 아니면 사용법 오류로 끝낸다.
+  ///
+  /// **콘솔은 노드·태그를 id로 지목한다.** 같은 DB를 상대로 한 실행 안에서 id는 스캔을
+  /// 거쳐도 그 대상에 붙어 있어(지운 id는 다시 쓰이지 않는다) 무엇을 바꿀지가 정확하고,
+  /// 유니코드를 받지 못하는 셸에서도 그대로 쓸 수 있다.
+  int parseId(String raw) {
+    final id = int.tryParse(raw.trim());
+    if (id == null) usageException(strings.notAnId(raw));
+    return id;
+  }
 
   /// 손댈 관리 폴더의 절대 경로. 관리 폴더가 아니면 null이고 사유는 이미 냈다.
   ///
@@ -122,6 +134,20 @@ abstract class CliCommand extends Command<int> with CliOutput {
       systemTagNames: allSystemTagNames,
     )(commands, rootManageMode: mode);
   }
+
+  /// id로 지목한 조작들을 해석기에 넘겨 판정을 받는다. [applyCommands]와 같은 해석기를
+  /// 지나 판정 규칙이 갈리지 않는다.
+  Future<List<NodeCommandResult>> applyNodeCommands(
+    String root,
+    AppDatabase db,
+    List<NodeTagCommand> commands, {
+    required String imageBaseDir,
+  }) => ApplyExternalCommands(
+    nodes: DriftFileNodeRepository(db),
+    tags: DriftTagRepository(db),
+    environment: FileCommandEnvironment(root, imageBaseDir: imageBaseDir),
+    systemTagNames: allSystemTagNames,
+  ).applyById(commands);
 
   /// 보류가 남으면 한 번 훑고 다시 판정한다. [addAutoScanOption]을 붙인 명령만
   /// 부른다.
@@ -205,6 +231,24 @@ abstract class CliCommand extends Command<int> with CliOutput {
     }
     final code = exitCodeFor(results);
     return unreadable.isEmpty ? code : exitRejected;
+  }
+
+  /// id로 지목한 판정 묶음을 내고 종료 코드를 돌려준다. 모양은 [report]와 같다.
+  int reportNodes(List<NodeCommandResult> results) {
+    if (asJson) {
+      writeJson([for (final result in results) nodeResultToJson(result)]);
+    } else {
+      stdout.writeln(nodeSummaryLine(results, strings));
+      for (final result in results) {
+        final line = nodeResultLine(result, strings);
+        if (result is NodeCommandApplied) {
+          stdout.writeln(line);
+        } else {
+          stderr.writeln(line);
+        }
+      }
+    }
+    return exitCodeForNodes(results);
   }
 
   /// 보류를 만나면 스스로 훑을지. [addAutoScanOption]을 붙이지 않은 명령은 늘 거짓이다.
@@ -306,8 +350,19 @@ void addLanguageOption(ArgParser parser, ConsoleStrings strings) {
 }
 
 /// 보류를 만나면 스스로 한 번 훑는 옵션을 [parser]에 붙인다.
-void addAutoScanOption(ArgParser parser, ConsoleStrings strings) {
-  parser.addFlag(optAutoScan, negatable: false, help: strings.optAutoScanHelp);
+///
+/// 보류가 없는 자리(id 지목)에서는 같은 옵션이 **손대기 전에 먼저 훑는다**는 뜻이 되어
+/// [help]로 그 설명을 받는다.
+void addAutoScanOption(
+  ArgParser parser,
+  ConsoleStrings strings, {
+  String? help,
+}) {
+  parser.addFlag(
+    optAutoScan,
+    negatable: false,
+    help: help ?? strings.optAutoScanHelp,
+  );
 }
 
 /// 실행 파일의 이름. 사용법 문구가 이 이름으로 시작한다.

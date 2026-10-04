@@ -13,11 +13,13 @@ class ConsoleStringsKo extends ConsoleStrings {
   @override
   String get tokenPath => '경로';
   @override
-  String get tokenTarget => '대상';
+  String get tokenNodeId => '노드 id';
   @override
-  String get tokenTag => '태그';
+  String get tokenTagId => '태그 id';
   @override
   String get tokenTagName => '이름';
+  @override
+  String get tokenKeywordName => '키워드 이름';
   @override
   String get tokenNewName => '새 이름';
   @override
@@ -56,6 +58,10 @@ class ConsoleStringsKo extends ConsoleStrings {
   @override
   String get optAutoScanHelp => '인덱스가 대상을 모르면 한 번 훑고 다시 판정한다.';
   @override
+  String get optScanFirstHelp => '손대기 전에 관리 폴더를 한 번 훑는다.';
+  @override
+  String notAnId(String raw) => 'id는 정수여야 합니다: $raw';
+  @override
   String get optCountHelp => '목록 대신 갯수만 낸다.';
   @override
   String get labelTotal => '합계';
@@ -65,15 +71,19 @@ class ConsoleStringsKo extends ConsoleStrings {
   @override
   String get optFilterHelpHelp => '조건·정렬·묶기 문법을 낸다.';
   @override
-  String get filterHelpHeading => '조건 문법 — 화면의 조건 줄과 같다.';
+  String get filterHelpHeading => '조건 문법 — 화면의 조건 줄과 같되, 태그를 이름이 아니라 id로 적는다.';
+  @override
+  String filterHelpIds(String excludePrefix, String escape, String quote) =>
+      '시스템 태그의 id는 음수다. 맨 앞의 $excludePrefix는 제외·내림차순으로 읽히므로, 음수 id는\n'
+      '앞에 $escape를 붙이거나 $quote로 감싼다(제외·내림차순이면 $excludePrefix$escape<음수 id>).';
   @override
   String filterHelpChunks(String quote, String escape) =>
       '조각 하나가 조건 하나이고, 조각은 공백으로 나뉜다.\n'
       '공백이 든 이름·값은 $quote로 감싼다. $quote와 $escape 자신은 앞에 $escape를 붙인다.';
   @override
   String filterHelpConditions(String excludePrefix, String orPrefix) =>
-      '  <태그>                그 태그가 붙어 있으면 걸린다\n'
-      '  <태그><연산자><값>    값을 견준다\n'
+      '  <태그 id>             그 태그가 붙어 있으면 걸린다\n'
+      '  <태그 id><연산자><값> 값을 견준다(링크 값은 대상 노드 id)\n'
       '  $excludePrefix<태그 조건>          걸리는 것을 숨긴다(제외)\n'
       '  $orPrefix<태그 조건>          앞 조건과 한 묶음으로 잇는다(OR — 조각 맨 앞에 붙인다)\n'
       '\n'
@@ -100,13 +110,13 @@ class ConsoleStringsKo extends ConsoleStrings {
   };
   @override
   String filterHelpSort(String descendingPrefix, String randomPrefix) =>
-      '  <태그>                오름차순\n'
-      '  $descendingPrefix<태그>               내림차순\n'
-      '  $randomPrefix<태그>               무작위';
+      '  <태그 id>             오름차순\n'
+      '  $descendingPrefix<태그 id>            내림차순\n'
+      '  $randomPrefix<태그 id>            무작위';
   @override
-  String filterHelpGroup(String folderHierarchyName) =>
-      '  <태그>                그 태그값으로 묶는다\n'
-      '  $folderHierarchyName                폴더 계층으로 묶는다';
+  String filterHelpGroup(String folderHierarchyToken) =>
+      '  <태그 id>             그 태그값으로 묶는다\n'
+      '  $folderHierarchyToken                 폴더 계층으로 묶는다';
   @override
   String get optSortHelp => '태그값으로 정렬한다(앞선 기준이 이긴다).';
   @override
@@ -196,6 +206,8 @@ class ConsoleStringsKo extends ConsoleStrings {
   @override
   String get optTypeHelp => '값 유형을 바꾼다. 이미 붙은 값은 그대로 남으므로 새 유형으로 읽히지 않을 수 있다.';
   @override
+  String get optNameHelp => '태그를 id가 아니라 이름으로 지목한다.';
+  @override
   String get valueTypesHeading => '값 유형:';
 
   @override
@@ -217,13 +229,17 @@ class ConsoleStringsKo extends ConsoleStrings {
   @override
   String get needTagName => '태그 이름이 필요합니다.';
   @override
+  String get needTagIdOrName => '태그 id나 --name이 필요합니다.';
+  @override
+  String get idOrName => 'id와 --name은 함께 쓸 수 없습니다.';
+  @override
   String get needNameAndType => '태그 이름과 값 유형이 필요합니다.';
   @override
-  String get tooManyNames => '태그 이름은 하나만 받습니다.';
+  String get oneTagOnly => '태그는 하나만 받습니다.';
   @override
   String systemTagNotEditable(String name) => '시스템 태그는 콘솔에서 다룰 수 없습니다: $name';
   @override
-  String noSuchTag(String name) => '그 이름의 태그가 없습니다: $name';
+  String noSuchTag(String raw) => '그 태그가 없습니다: $raw';
   @override
   String nameTaken(String name) => '그 이름의 태그가 이미 있습니다: $name';
   @override
@@ -236,7 +252,7 @@ class ConsoleStringsKo extends ConsoleStrings {
   String get colorConflict => '색을 정하면서 동시에 지울 수는 없습니다.';
 
   @override
-  String get listDescription => '파일·키워드에 붙은 태그를 부여하고 고치고 떼고 살펴본다.';
+  String get listDescription => '노드에 붙은 태그를 부여하고 고치고 떼고 살펴본다.';
   @override
   String get listAddDescription => '태그를 부여한다. 다중 부여를 허용하는 태그면 값이 하나 더 붙는다.';
   @override
@@ -247,14 +263,6 @@ class ConsoleStringsKo extends ConsoleStrings {
   @override
   String get listShowDescription => '대상에 붙은 태그를, 또는 조건에 걸린 대상들을 낸다.';
 
-  @override
-  String get optKeywordHelp => '대상을 경로가 아니라 키워드 이름으로 읽는다.';
-  @override
-  String get optValueKeywordHelp => '링크 값을 경로가 아니라 키워드 이름으로 읽는다.';
-  @override
-  String get optCreateKeywordHelp => '지목한 키워드가 없으면 만들어 진행한다.';
-  @override
-  String get optKeepLinkHelp => '링크 대상을 찾지 못해도 적은 원문을 미해결 링크로 남긴다.';
   @override
   String get optSystemHelp =>
       '파생되는 시스템 태그를 조회에 함께 낸다. 내보내기에는 어느 쪽이든 담기지 않는다(받는 쪽이 거부한다).';
@@ -281,18 +289,43 @@ class ConsoleStringsKo extends ConsoleStrings {
   @override
   String get oneTargetOnly => '대상은 하나만 받습니다.';
   @override
-  String get needTargetAndTag => '대상과 태그 이름이 필요합니다.';
+  String get needNodeAndTag => '노드 id와 태그 id가 필요합니다.';
+  @override
+  String get needTagId => '태그 id가 필요합니다.';
   @override
   String get targetOrFilter => '대상을 직접 주면서 조건을 함께 줄 수는 없습니다.';
   @override
-  String get keywordWithFilter => '조건으로 고를 때는 키워드 대상을 쓸 수 없습니다.';
-  @override
-  String keywordWithSameName(String raw, String keywordOption) =>
-      '같은 이름의 키워드가 있습니다. 키워드를 지목하려면 $keywordOption을 함께 주십시오: $raw';
-  @override
-  String noSuchTarget(String raw) => '대상을 찾을 수 없습니다: $raw';
+  String noSuchNode(String raw) => '그 id의 노드가 없습니다: $raw';
   @override
   String get noMatch => '조건에 걸린 대상이 없습니다.';
+
+  @override
+  String get nodeDescription => '키워드를 만들고 이름을 바꾸며, 키워드·연결 끊긴 노드를 지운다.';
+  @override
+  String get nodeAddDescription => '키워드를 만든다. 같은 이름의 키워드가 이미 있으면 그대로 둔다.';
+  @override
+  String get nodeModifyDescription => '키워드의 이름을 바꾼다.';
+  @override
+  String get nodeDeleteDescription =>
+      '키워드나 연결 끊긴 노드를 지운다. 디스크에 있는 노드는 거부하며, 하나라도 거부되면 아무것도 지우지 않는다.';
+  @override
+  String get needKeywordName => '키워드 이름이 필요합니다.';
+  @override
+  String get needNodeAndName => '노드 id와 새 이름이 필요합니다.';
+  @override
+  String get needNodeIds => '지울 노드 id가 필요합니다.';
+  @override
+  String keywordNameInvalid(String raw, String rule) =>
+      '키워드 이름으로 쓸 수 없습니다($rule): $raw';
+  @override
+  String keywordNameTaken(String name) => '그 이름의 키워드가 이미 있습니다: $name';
+  @override
+  String notKeyword(String raw) => '키워드가 아닌 노드입니다: $raw';
+  @override
+  String nodeConnected(String raw) =>
+      '디스크에 있는 노드는 지울 수 없습니다(키워드·연결 끊긴 노드만): $raw';
+  @override
+  String get labelBrokenLinks => '끊긴 링크';
 
   @override
   String get scanDescription => '관리 폴더를 훑어 인덱스를 맞춘다.';

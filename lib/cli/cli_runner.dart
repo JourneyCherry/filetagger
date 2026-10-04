@@ -3,7 +3,11 @@
 /// **명사와 동사로 갈라 둔다** — `tag`는 태그 **정의**를, `list`는 파일에 붙은 **부여**를
 /// 다루고, 각자 `add`·`modify`·`delete`·`show`를 갖는다. 정의와 부여를 한 명령에 겹쳐
 /// 두면 "없으면 만들어라"가 부여 명령마다 정의의 성질을 끌고 다니게 되고, 같은 태그가
-/// 부르는 자리마다 다른 성질로 태어난다.
+/// 부르는 자리마다 다른 성질로 태어난다. `node`는 노드 **자체**(키워드 만들기·이름
+/// 바꾸기, 키워드·연결 끊긴 노드 지우기)를 다룬다 — 조회는 `list show`의 몫이다.
+///
+/// **노드와 태그는 id로 지목한다**(태그는 `--name`으로도). 경로·이름으로 지목하는 것은
+/// 다른 워크스페이스로 건너가야 하는 명령 파일(`import`)뿐이다.
 ///
 /// 나머지는 홀로 서는 동사·명사들이다 — `scan`(전체 스캔이 도는 **유일한** 자리),
 /// `prune`(가리키는 곳이 없어진 참조 걷어내기), `import`(명령 파일 먹기),
@@ -28,6 +32,7 @@ import 'console_locale.dart';
 import 'image_command.dart';
 import 'import_command.dart';
 import 'list_commands.dart';
+import 'node_commands.dart';
 import 'prune_command.dart';
 import 'scan_command.dart';
 import 'status_command.dart';
@@ -41,6 +46,7 @@ CommandRunner<int> buildCliRunner([ConsoleStrings? strings]) {
   final runner = CommandRunner<int>(executableName, s.runnerDescription)
     ..addCommand(TagCommand(s))
     ..addCommand(ListCommand(s))
+    ..addCommand(NodeCommand(s))
     ..addCommand(ScanCommand(s))
     ..addCommand(PruneCommand(s))
     ..addCommand(ImportCommand(s))

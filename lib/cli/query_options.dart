@@ -2,7 +2,10 @@
 /// 질의로 읽어 낸다.
 ///
 /// 문자열을 태그 캡슐로 바꾸는 규칙은 **화면과 같은 것**이다 — 도구모음의 조건 줄에
-/// 치는 문법을 콘솔에서 그대로 쓸 수 있어야 배울 것이 하나뿐이다.
+/// 치는 문법을 콘솔에서 그대로 쓸 수 있어야 배울 것이 하나뿐이다. 다른 것은 **태그를
+/// 적는 법**뿐이다: 콘솔은 노드·태그를 id로 지목하므로 조건도 태그를 이름이 아니라 id로
+/// 적는다([idCatalog]). 시스템 태그의 음수 id는 맨 앞의 제외·내림차순 접두사와 겹치므로
+/// 문법이 이미 가진 탈출·인용으로 적는다 — 새 표기를 두지 않는다.
 ///
 /// **읽지 못한 조각이 하나라도 있으면 통째로 거부한다.** 화면은 입력 중인 미완성
 /// 조각을 원문으로 남겨 두는 것이 옳지만(포커스를 잃어도 지워지지 않아야 한다),
@@ -21,7 +24,6 @@ import '../domain/usecases/group_query_text.dart';
 import '../domain/usecases/query_text_syntax.dart';
 import '../domain/usecases/sort_query_text.dart';
 import '../l10n/console_strings.dart';
-import '../l10n/system_tag_names.dart';
 
 /// 대상 집합을 고르는 조건 하나를 [parser]에 붙인다. 문법 안내도 함께 단다 —
 /// 조건을 칠 수 있는 자리면 어디서나 문법을 물어볼 수 있어야 한다.
@@ -41,7 +43,7 @@ void addFilterOption(ArgParser parser, ConsoleStrings strings) {
 /// 고쳤을 때 안내만 옛것으로 남는다(`CLAUDE.md`의 "주석·문서에 실제 값 금지"와 같은
 /// 자리다). 문구를 고르는 것은 언어를 아는 [ConsoleStrings]의 몫이고, 여기서는 그
 /// 문구에 코드가 쥔 기호를 끼워 넣는다.
-String filterHelpText(ConsoleStrings strings, {required String localeName}) {
+String filterHelpText(ConsoleStrings strings) {
   final rows = <String>[
     for (final op in FilterOperator.values)
       if (filterOperatorToken(op) case final token?)
@@ -49,6 +51,7 @@ String filterHelpText(ConsoleStrings strings, {required String localeName}) {
   ];
   return [
     strings.filterHelpHeading,
+    strings.filterHelpIds(kFilterExcludePrefix, kQueryEscape, kQueryQuote),
     '',
     strings.filterHelpChunks(kQueryQuote, kQueryEscape),
     '',
@@ -63,7 +66,7 @@ String filterHelpText(ConsoleStrings strings, {required String localeName}) {
     strings.filterHelpSort(kSortDescendingPrefix, kSortRandomPrefix),
     '',
     '--$optGroup',
-    strings.filterHelpGroup(folderHierarchyNameFor(localeName)),
+    strings.filterHelpGroup(idToken(kFolderHierarchyGroupId)),
   ].join('\n');
 }
 
@@ -133,12 +136,12 @@ final class QueryUnreadable extends QuerySpec {
 }
 
 /// 친 텍스트를 질의로 읽는다. [definitions]는 사용자 정의와 시스템 태그를 함께 담은
-/// 카탈로그여야 한다([loadQueryData]).
+/// 카탈로그여야 한다([loadQueryData]). 태그는 **id로** 읽는다([idCatalog]).
 QuerySpec resolveQuery(
   ArgResults results, {
   required List<TagDefinition> definitions,
-  required String localeName,
 }) {
+  definitions = idCatalog(definitions);
   final filterText = results.options.contains(optFilter)
       ? results[optFilter] as String?
       : null;
@@ -176,7 +179,7 @@ QuerySpec resolveQuery(
     final segments = parseGroupQuery(
       groupText,
       definitions: definitions,
-      folderHierarchyName: folderHierarchyNameFor(localeName),
+      folderHierarchyName: '$kFolderHierarchyGroupId',
     );
     for (final s in segments) {
       if (s is GroupQueryFragment) {
@@ -194,6 +197,22 @@ QuerySpec resolveQuery(
     hasFilter: filterText != null,
   );
 }
+
+/// 조건 파서에 넘길 카탈로그 — 정의마다 이름 자리에 **id**를 둔다.
+///
+/// 파서는 이름 표로 태그를 찾으므로, 그 표의 열쇠만 바꾸면 문법·규칙을 손대지 않고
+/// 콘솔이 id로 적은 조건을 읽는다. 시스템 태그는 언어마다 이름이 달라 여러 번 들어오지만
+/// id는 하나라 한 번만 남긴다.
+List<TagDefinition> idCatalog(Iterable<TagDefinition> definitions) {
+  final seen = <int>{};
+  return [
+    for (final d in definitions)
+      if (d.id case final id? when seen.add(id)) d.copyWith(name: '$id'),
+  ];
+}
+
+/// id 하나를 조건 문법으로 적은 것. 음수는 맨 앞의 접두사로 읽히지 않게 탈출한다.
+String idToken(int id) => id < 0 ? '$kQueryEscape$id' : '$id';
 
 /// 어긋난 조각 하나의 사람용 한 줄. 사유는 **이름 그대로** 낸다 — 기계가 분기할 수
 /// 있고, 사람에게도 어느 갈래인지가 문장보다 분명하다.

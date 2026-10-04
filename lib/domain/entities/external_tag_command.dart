@@ -263,4 +263,7 @@ enum CommandFailureDetail {
 
   /// 링크 값이 관리 폴더 안의 상대 경로가 아니다.
   linkPathOutsideWorkspace,
+
+  /// 노드 id를 받는 자리(id로 지목한 링크 값)에 정수가 아닌 것이 왔다.
+  notNodeId,
 }

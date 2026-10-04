@@ -29,6 +29,7 @@ const Map<String, Map<SystemTag, String>> _byLanguage = {
     SystemTag.childFileCount: '내부 파일 수량',
     SystemTag.keyword: '키워드',
     SystemTag.unresolvedLink: '미해결 링크',
+    SystemTag.disconnected: '연결 끊김',
   },
   'en': {
     SystemTag.fileSize: 'Size',
@@ -41,6 +42,7 @@ const Map<String, Map<SystemTag, String>> _byLanguage = {
     SystemTag.childFileCount: 'Files inside',
     SystemTag.keyword: 'Keyword',
     SystemTag.unresolvedLink: 'Unresolved link',
+    SystemTag.disconnected: 'Disconnected',
   },
 };
 

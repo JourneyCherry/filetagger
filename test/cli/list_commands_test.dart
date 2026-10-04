@@ -1,4 +1,5 @@
 import 'package:filetagger/cli/list_commands.dart';
+import 'package:filetagger/cli/workspace_query.dart';
 import 'package:filetagger/domain/entities/assigned_tag.dart';
 import 'package:filetagger/domain/entities/external_tag_command.dart';
 import 'package:filetagger/domain/entities/file_node.dart';
@@ -120,6 +121,45 @@ void main() {
         referencedImageKeys({'cafe01.png'}, [_command('메모', '아무 글자')]),
         isEmpty,
       );
+    });
+  });
+
+  group('rawLinkAssignments', () {
+    AssignedTag link(String? value, {bool unresolved = false}) => AssignedTag(
+      assignment: TagAssignment(
+        id: 9,
+        fileNodeId: 1,
+        tagDefinitionId: 20,
+        value: value,
+        valueUnresolved: unresolved,
+      ),
+      definition: const TagDefinition(
+        id: 20,
+        name: '작가',
+        valueType: TagValueType.link,
+      ),
+    );
+
+    test('링크 값은 이름으로 풀지 않고 대상 id 그대로 둔다', () {
+      // 콘솔은 노드를 id로 지목하므로, 보이는 값이 곧 다음 명령에 줄 값이어야 한다.
+      final out = rawLinkAssignments([link('2')], {1, 2});
+
+      expect(out.single.value, '2');
+      expect(out.single.valueUnresolved, isFalse);
+    });
+
+    test('가리키는 노드가 없으면 id를 지우지 않고 미해결로 표시한다', () {
+      // 화면은 떠 버린 id를 비우지만, 콘솔은 그 id를 줘야 링크를 뗄 수 있다.
+      final out = rawLinkAssignments([link('42')], {1, 2});
+
+      expect(out.single.value, '42');
+      expect(out.single.valueUnresolved, isTrue);
+    });
+
+    test('링크가 아닌 부여는 그대로 지나간다', () {
+      final text = _tag(7, '메모', TagValueType.text, value: '42', id: 3);
+
+      expect(rawLinkAssignments([text], const {}).single, same(text));
     });
   });
 }

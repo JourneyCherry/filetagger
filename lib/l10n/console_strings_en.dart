@@ -13,11 +13,13 @@ class ConsoleStringsEn extends ConsoleStrings {
   @override
   String get tokenPath => 'path';
   @override
-  String get tokenTarget => 'target';
+  String get tokenNodeId => 'node id';
   @override
-  String get tokenTag => 'tag';
+  String get tokenTagId => 'tag id';
   @override
   String get tokenTagName => 'name';
+  @override
+  String get tokenKeywordName => 'keyword name';
   @override
   String get tokenNewName => 'new name';
   @override
@@ -59,6 +61,11 @@ class ConsoleStringsEn extends ConsoleStrings {
   String get optAutoScanHelp =>
       'Scan once and judge again when the index does not know the target.';
   @override
+  String get optScanFirstHelp =>
+      'Scan the managed folder once before touching anything.';
+  @override
+  String notAnId(String raw) => 'An id must be an integer: $raw';
+  @override
   String get optCountHelp => 'Emit just the count instead of the listing.';
   @override
   String get labelTotal => 'total';
@@ -71,7 +78,11 @@ class ConsoleStringsEn extends ConsoleStrings {
       'Emit the syntax of conditions, sorting and grouping.';
   @override
   String get filterHelpHeading =>
-      'Condition syntax — the same as the condition row in the app.';
+      'Condition syntax — the same as the condition row in the app, but tags are written by id, not name.';
+  @override
+  String filterHelpIds(String excludePrefix, String escape, String quote) =>
+      'System tag ids are negative. A leading $excludePrefix reads as exclude/descending, so put\n'
+      '$escape before a negative id or wrap it in $quote (to exclude or sort descending: $excludePrefix$escape<negative id>).';
   @override
   String filterHelpChunks(String quote, String escape) =>
       'One chunk is one condition, and chunks are split on whitespace.\n'
@@ -79,8 +90,8 @@ class ConsoleStringsEn extends ConsoleStrings {
       'Put $escape before a $quote or a $escape of your own.';
   @override
   String filterHelpConditions(String excludePrefix, String orPrefix) =>
-      '  <tag>                     the tag is attached\n'
-      '  <tag><operator><value>    compare the value\n'
+      '  <tag id>                  the tag is attached\n'
+      '  <tag id><operator><value> compare the value (a link value is the target node id)\n'
       '  $excludePrefix<tag condition>           hide what matches (exclude)\n'
       '  $orPrefix<tag condition>           join the previous condition (OR — goes at the chunk head)\n'
       '\n'
@@ -107,13 +118,13 @@ class ConsoleStringsEn extends ConsoleStrings {
   };
   @override
   String filterHelpSort(String descendingPrefix, String randomPrefix) =>
-      '  <tag>                     ascending\n'
-      '  $descendingPrefix<tag>                    descending\n'
-      '  $randomPrefix<tag>                    random';
+      '  <tag id>                  ascending\n'
+      '  $descendingPrefix<tag id>                 descending\n'
+      '  $randomPrefix<tag id>                 random';
   @override
-  String filterHelpGroup(String folderHierarchyName) =>
-      '  <tag>                     group by that tag value\n'
-      '  $folderHierarchyName          group by folder hierarchy';
+  String filterHelpGroup(String folderHierarchyToken) =>
+      '  <tag id>                  group by that tag value\n'
+      '  $folderHierarchyToken                      group by folder hierarchy';
   @override
   String get optSortHelp => 'Sort by tag value (earlier criteria win).';
   @override
@@ -214,6 +225,8 @@ class ConsoleStringsEn extends ConsoleStrings {
   String get optTypeHelp =>
       'Change the value type. Existing values stay, so they may not read as the new type.';
   @override
+  String get optNameHelp => 'Point at the tag by name instead of id.';
+  @override
   String get valueTypesHeading => 'Value types:';
 
   @override
@@ -235,14 +248,18 @@ class ConsoleStringsEn extends ConsoleStrings {
   @override
   String get needTagName => 'A tag name is required.';
   @override
+  String get needTagIdOrName => 'A tag id or --name is required.';
+  @override
+  String get idOrName => 'An id and --name cannot be given together.';
+  @override
   String get needNameAndType => 'A tag name and a value type are required.';
   @override
-  String get tooManyNames => 'Only one tag name is accepted.';
+  String get oneTagOnly => 'Only one tag is accepted.';
   @override
   String systemTagNotEditable(String name) =>
       'System tags cannot be handled from the console: $name';
   @override
-  String noSuchTag(String name) => 'No tag by that name: $name';
+  String noSuchTag(String raw) => 'No such tag: $raw';
   @override
   String nameTaken(String name) => 'A tag by that name already exists: $name';
   @override
@@ -257,7 +274,7 @@ class ConsoleStringsEn extends ConsoleStrings {
 
   @override
   String get listDescription =>
-      'Assign, change, remove and inspect the tags on files and keywords.';
+      'Assign, change, remove and inspect the tags on nodes.';
   @override
   String get listAddDescription =>
       'Assign a tag. On a tag that allows multiples, one more value is added.';
@@ -271,17 +288,6 @@ class ConsoleStringsEn extends ConsoleStrings {
   String get listShowDescription =>
       'Emit the tags on a target, or the targets a condition picks.';
 
-  @override
-  String get optKeywordHelp => 'Read the target as a keyword name, not a path.';
-  @override
-  String get optValueKeywordHelp =>
-      'Read the link value as a keyword name, not a path.';
-  @override
-  String get optCreateKeywordHelp =>
-      'Create the named keyword if it does not exist and go on.';
-  @override
-  String get optKeepLinkHelp =>
-      'Keep what was written as an unresolved link when the target is not found.';
   @override
   String get optSystemHelp =>
       'List derived system tags too. They never go into an export either way — the receiving side rejects them.';
@@ -309,20 +315,47 @@ class ConsoleStringsEn extends ConsoleStrings {
   @override
   String get oneTargetOnly => 'Only one target is accepted.';
   @override
-  String get needTargetAndTag => 'A target and a tag name are required.';
+  String get needNodeAndTag => 'A node id and a tag id are required.';
+  @override
+  String get needTagId => 'A tag id is required.';
   @override
   String get targetOrFilter =>
       'A target and a condition cannot be given together.';
   @override
-  String get keywordWithFilter =>
-      'A keyword target cannot be used when picking by condition.';
-  @override
-  String keywordWithSameName(String raw, String keywordOption) =>
-      'A keyword of that name exists. Pass $keywordOption to mean the keyword: $raw';
-  @override
-  String noSuchTarget(String raw) => 'Target not found: $raw';
+  String noSuchNode(String raw) => 'No node with that id: $raw';
   @override
   String get noMatch => 'No target matched the condition.';
+
+  @override
+  String get nodeDescription =>
+      'Create and rename keywords, and delete keywords or disconnected nodes.';
+  @override
+  String get nodeAddDescription =>
+      'Create a keyword. If one by that name already exists, it is left as is.';
+  @override
+  String get nodeModifyDescription => 'Rename a keyword.';
+  @override
+  String get nodeDeleteDescription =>
+      'Delete keywords or disconnected nodes. Nodes on disk are refused, and if any is refused nothing is deleted.';
+  @override
+  String get needKeywordName => 'A keyword name is required.';
+  @override
+  String get needNodeAndName => 'A node id and a new name are required.';
+  @override
+  String get needNodeIds => 'Node ids to delete are required.';
+  @override
+  String keywordNameInvalid(String raw, String rule) =>
+      'Not usable as a keyword name ($rule): $raw';
+  @override
+  String keywordNameTaken(String name) =>
+      'A keyword by that name already exists: $name';
+  @override
+  String notKeyword(String raw) => 'Not a keyword: $raw';
+  @override
+  String nodeConnected(String raw) =>
+      'A node on disk cannot be deleted (keywords and disconnected nodes only): $raw';
+  @override
+  String get labelBrokenLinks => 'links broken';
 
   @override
   String get scanDescription =>

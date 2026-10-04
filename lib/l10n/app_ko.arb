@@ -584,6 +584,10 @@
   "@helpSystemTagUnresolvedLink": {
     "description": "도움말 시스템 태그 탭 — 태그 하나의 설명"
   },
+  "helpSystemTagDisconnected": "디스크에서 사라졌지만 아직 추적 중인(연결이 끊긴) 항목에 붙는 표식으로 값은 없습니다. 목록에서는 빨간 이름으로도 보입니다. 필터에서 \"있음\"으로 걸러 모아 두고, 원본을 찾아 다시 연결하거나 연결 끊긴 항목 제거로 정리하면 됩니다.",
+  "@helpSystemTagDisconnected": {
+    "description": "도움말 시스템 태그 탭 — 태그 하나의 설명"
+  },
   "tipHideFilesTitle": "목록에서 파일 감추기",
   "@tipHideFilesTitle": {
     "description": "도움말 사용 팁 — 제목"

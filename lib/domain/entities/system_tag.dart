@@ -67,7 +67,12 @@ enum SystemTag {
   /// 미해결 링크 표식(label). 대상을 가리키지 못하는 링크 태그를 **하나라도** 가진
   /// 노드에 붙는다. 다른 시스템 태그와 달리 노드 자신이 아니라 그 노드의 **부여
   /// 목록**에서 나오며, 사라진 대상을 찾아 재연결하거나 지우는 자리를 찾는 수단이다.
-  unresolvedLink(id: -8, valueType: TagValueType.label);
+  unresolvedLink(id: -8, valueType: TagValueType.label),
+
+  /// 연결 끊김 표식(label). 디스크에서 사라졌지만 아직 추적 중인 노드에 붙는다.
+  /// 목록은 이것을 빨간 이름과 아이콘으로도 알리지만, 태그로 두어야 조건으로 골라 모으고
+  /// (재연결·정리할 자리 찾기) 콘솔의 조회에도 같은 이름으로 실린다.
+  disconnected(id: -12, valueType: TagValueType.label);
 
   const SystemTag({
     required this.id,
@@ -124,6 +129,8 @@ enum SystemTag {
         return node.isKeyword ? '' : null;
       case SystemTag.unresolvedLink:
         return assignments.any((a) => a.valueUnresolved) ? '' : null;
+      case SystemTag.disconnected:
+        return node.isMissing ? '' : null;
     }
   }
 

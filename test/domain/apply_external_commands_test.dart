@@ -3,6 +3,7 @@ import 'package:filetagger/domain/entities/external_tag_command.dart';
 import 'package:filetagger/domain/entities/file_node.dart';
 import 'package:filetagger/domain/entities/node_kind.dart';
 import 'package:filetagger/domain/entities/folder_manage_mode.dart';
+import 'package:filetagger/domain/entities/node_tag_command.dart';
 import 'package:filetagger/domain/entities/tag_assignment.dart';
 import 'package:filetagger/domain/entities/tag_definition.dart';
 import 'package:filetagger/domain/entities/tag_value_type.dart';
@@ -723,6 +724,118 @@ void main() {
     });
   });
 
+  group('id 지목(applyById)', () {
+    setUp(() {
+      withSingleFile();
+      tags.define('작가', TagValueType.link);
+      tags.define('국적', TagValueType.text);
+    });
+
+    Future<List<NodeCommandResult>> runById(List<NodeTagCommand> commands) =>
+        applier().applyById(commands);
+
+    test('경로와 이름이 같아도 id가 가리키는 키워드에 붙는다', () async {
+      // 조건으로 고른 키워드를 경로로 다시 찾던 시절에는, 같은 이름의 파일이 있으면
+      // 그 파일에 대신 붙었다. id로 넘기면 갈래를 다시 가릴 일이 없다.
+      nodes.index['홍길동'] = const FileNode(
+        id: 2,
+        path: '홍길동',
+        kind: NodeKind.file,
+      );
+      nodes.keywords['홍길동'] = const FileNode(
+        id: 3,
+        path: '홍길동',
+        kind: NodeKind.keyword,
+      );
+
+      final results = await runById([
+        NodeTagCommand(nodeId: 3, tagId: tags.idOf('국적'), value: '조선'),
+      ]);
+
+      expect(results.single, isA<NodeCommandApplied>());
+      expect(tags.valuesOf(3, '국적'), ['조선']);
+      expect(tags.valuesOf(2, '국적'), isEmpty);
+    });
+
+    test('연결 끊긴 노드도 태그 조작을 받는다(id는 살아 있다)', () async {
+      nodes.index['gone.png'] = FileNode(
+        id: 4,
+        path: 'gone.png',
+        kind: NodeKind.file,
+        missingSince: DateTime(2000),
+      );
+
+      final results = await runById([
+        NodeTagCommand(nodeId: 4, tagId: tags.idOf('국적'), value: '조선'),
+      ]);
+
+      // 경로 지목([call])이 연결 끊긴 노드를 거르는 것과 갈린다 — 경로는 디스크의 자리를
+      // 뜻하지만 id는 노드 자신을 뜻한다.
+      expect(results.single, isA<NodeCommandApplied>());
+      expect(tags.valuesOf(4, '국적'), ['조선']);
+    });
+
+    test('없는 노드·없는 태그·시스템 태그를 가른다', () async {
+      final results = await runById([
+        NodeTagCommand(nodeId: 99, tagId: tags.idOf('국적')),
+        const NodeTagCommand(nodeId: 1, tagId: 999),
+        const NodeTagCommand(nodeId: 1, tagId: -5),
+      ]);
+
+      expect(
+        [for (final r in results) (r as NodeCommandRejected).reason],
+        [
+          CommandFailureReason.targetMissing,
+          CommandFailureReason.tagMissing,
+          CommandFailureReason.systemTag,
+        ],
+      );
+    });
+
+    test('링크 값은 대상 노드의 id로 읽는다', () async {
+      nodes.keywords['홍길동'] = const FileNode(
+        id: 3,
+        path: '홍길동',
+        kind: NodeKind.keyword,
+      );
+      final link = tags.idOf('작가');
+
+      final results = await runById([
+        NodeTagCommand(nodeId: 1, tagId: link, value: '3'),
+        NodeTagCommand(nodeId: 1, tagId: link, value: '홍길동'),
+        NodeTagCommand(nodeId: 1, tagId: link, value: '42'),
+      ]);
+
+      expect(results.first, isA<NodeCommandApplied>());
+      expect(tags.valuesOf(1, '작가'), ['3']);
+      // 이름은 id가 아니다 — 키워드·경로를 가르는 갈래가 콘솔에는 없다.
+      expect(
+        (results[1] as NodeCommandRejected).detail,
+        CommandFailureDetail.notNodeId,
+      );
+      expect(
+        (results[2] as NodeCommandRejected).detail,
+        CommandFailureDetail.linkTargetMissing,
+      );
+    });
+
+    test('가리키던 노드가 지워진 링크도 그 id로 뗄 수 있다', () async {
+      tags.assign(1, '작가', '42');
+
+      final results = await runById([
+        NodeTagCommand(
+          nodeId: 1,
+          tagId: tags.idOf('작가'),
+          operation: ExternalCommandOperation.remove,
+          value: '42',
+        ),
+      ]);
+
+      expect(results.single, isA<NodeCommandApplied>());
+      expect(tags.valuesOf(1, '작가'), isEmpty);
+    });
+  });
+
   test('루트가 재귀 관리면 하위 폴더 안도 대상이 된다', () async {
     nodes.index['box'] = const FileNode(
       id: 9,
@@ -792,6 +905,10 @@ class _FakeNodes implements FileNodeRepository {
   Future<Map<String, FileNode>> keywordIndexByName() async => keywords;
 
   @override
+  Stream<List<FileNode>> watchAll() =>
+      Stream.value([...index.values, ...keywords.values]);
+
+  @override
   Future<({FileNode? node, KeywordNameError? error})> createKeyword(
     String name,
   ) async {
@@ -854,6 +971,12 @@ class _FakeTags implements TagRepository {
       ),
     );
   }
+
+  int idOf(String name) => definitions[name]!.id!;
+
+  @override
+  Stream<List<TagDefinition>> watchDefinitions() =>
+      Stream.value(definitions.values.toList());
 
   List<String?> valuesOf(int fileNodeId, String name) => [
     for (final a in assignments)

@@ -1,6 +1,7 @@
 import 'package:filetagger/cli/cli_output.dart';
 import 'package:filetagger/data/commands/command_json.dart';
 import 'package:filetagger/domain/entities/external_tag_command.dart';
+import 'package:filetagger/domain/entities/node_tag_command.dart';
 import 'package:filetagger/domain/usecases/apply_external_commands.dart';
 import 'package:filetagger/l10n/console_strings.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -166,6 +167,37 @@ void main() {
           contains(CommandFailureDetail.notNumber.name),
         );
       }
+    });
+  });
+
+  group('id로 지목한 판정', () {
+    const command = NodeTagCommand(nodeId: 12, tagId: 3, value: '7');
+
+    test('기계용은 지목한 id와 결과를 함께 싣는다', () {
+      final json = nodeResultToJson(
+        const NodeCommandRejected(
+          command,
+          CommandFailureReason.invalidValue,
+          CommandFailureDetail.linkTargetMissing,
+        ),
+      );
+
+      expect(json[kNode], 12);
+      expect(json[kTag], 3);
+      expect(json[kValue], '7');
+      expect(json[kResult], resultRejected);
+      expect((json[kFailure] as Map)[kDetail], 'linkTargetMissing');
+    });
+
+    test('보류가 없어 거부가 하나라도 있으면 거부다', () {
+      expect(exitCodeForNodes([const NodeCommandApplied(command)]), exitOk);
+      expect(
+        exitCodeForNodes([
+          const NodeCommandApplied(command),
+          const NodeCommandRejected(command, CommandFailureReason.tagMissing),
+        ]),
+        exitRejected,
+      );
     });
   });
 }

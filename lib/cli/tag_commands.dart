@@ -11,6 +11,7 @@ import 'dart:io';
 import '../data/db/app_database.dart';
 import '../data/repositories/drift_tag_repository.dart';
 import '../domain/entities/assigned_tag.dart';
+import '../domain/entities/system_tag.dart';
 import '../domain/entities/tag_color_format.dart';
 import '../domain/entities/tag_definition.dart';
 import '../domain/entities/tag_value_type.dart';
@@ -52,16 +53,20 @@ abstract class _TagCommand extends CliCommand {
     if (name == null || name.isEmpty) {
       usageException(strings.needTagName);
     }
-    if (allSystemTagNames.contains(name)) {
-      fail(
-        exitRejected,
-        ConsoleFailure.systemTag,
-        strings.systemTagNotEditable(name),
-        subject: name,
-      );
-      return null;
-    }
+    if (!_rejectSystemName(name)) return null;
     return name;
+  }
+
+  /// [name]이 시스템 태그의 것이면 사유를 내고 거짓을 준다.
+  bool _rejectSystemName(String name) {
+    if (!allSystemTagNames.contains(name)) return true;
+    fail(
+      exitRejected,
+      ConsoleFailure.systemTag,
+      strings.systemTagNotEditable(name),
+      subject: name,
+    );
+    return false;
   }
 
   /// `--color`를 저장 표현으로 읽는다. 적지 않았으면 둘 다 비어 있고, 읽지 못했으면
@@ -80,6 +85,71 @@ abstract class _TagCommand extends CliCommand {
       return const _Color(invalid: true);
     }
     return _Color(value: parsed);
+  }
+}
+
+/// 이미 있는 정의 하나를 지목하는 명령들의 앞머리.
+///
+/// **id로 지목하는 것이 기본이다** — 노드와 같은 규칙이고, 유니코드를 받지 못하는
+/// 셸에서도 그대로 쓸 수 있다. 다만 태그는 노드처럼 조건으로 골라 낼 길이 없으므로,
+/// 이름이 겹치지 않는다는 성질을 기대어 `--name`으로도 찾게 둔다.
+abstract class _TagTargetCommand extends _TagCommand {
+  _TagTargetCommand(super.strings) {
+    argParser.addOption(
+      _optName,
+      valueHelp: strings.tokenTagName,
+      help: strings.optNameHelp,
+    );
+  }
+
+  /// `--name`으로 준 이름. 주지 않았으면 null.
+  String? get nameOption => argResults![_optName] as String?;
+
+  /// 지목 자리를 검사한다. [optional]이면 아무것도 지목하지 않아도 된다(`show`).
+  void checkTarget({bool optional = false}) {
+    if (nameOption != null) {
+      if (rest.isNotEmpty) usageException(strings.idOrName);
+      return;
+    }
+    if (rest.length > 1) usageException(strings.oneTagOnly);
+    if (rest.isEmpty && !optional) usageException(strings.needTagIdOrName);
+  }
+
+  /// 지목한 정의. 지목이 없으면(`show`의 전부) 묻지 않는다. 없거나 시스템 태그면
+  /// null이고 사유는 이미 냈다.
+  Future<TagDefinition?> targetDefinition(DriftTagRepository tags) async {
+    final name = nameOption;
+    final String raw;
+    final TagDefinition? found;
+    if (name != null) {
+      if (!_rejectSystemName(name)) return null;
+      raw = name;
+      found = await tags.definitionByName(name);
+    } else {
+      raw = rest.first;
+      final id = parseId(raw);
+      if (isSystemTagId(id)) {
+        fail(
+          exitRejected,
+          ConsoleFailure.systemTag,
+          strings.systemTagNotEditable(raw),
+          subject: raw,
+        );
+        return null;
+      }
+      found = (await tags.watchDefinitions().first)
+          .where((d) => d.id == id)
+          .firstOrNull;
+    }
+    if (found == null) {
+      fail(
+        exitRejected,
+        ConsoleFailure.tagMissing,
+        strings.noSuchTag(raw),
+        subject: raw,
+      );
+    }
+    return found;
   }
 }
 
@@ -185,7 +255,7 @@ class _TagAddCommand extends _TagCommand {
 }
 
 /// 태그 정의를 고친다. **적은 것만 바꾼다** — 주지 않은 성질은 그대로 둔다.
-class _TagModifyCommand extends _TagCommand {
+class _TagModifyCommand extends _TagTargetCommand {
   _TagModifyCommand(super.strings) {
     argParser
       ..addOption(
@@ -220,14 +290,14 @@ class _TagModifyCommand extends _TagCommand {
 
   @override
   String get invocation =>
-      '$executableName tag modify <${strings.tokenTagName}>'
+      '$executableName tag modify <${strings.tokenTagId}>'
+      ' [${strings.tokenChanges}]\n'
+      '       $executableName tag modify --$_optName <${strings.tokenTagName}>'
       ' [${strings.tokenChanges}]';
 
   @override
   Future<int> run() async {
-    if (rest.length != 1) usageException(strings.needTagName);
-    final name = tagName();
-    if (name == null) return exitRejected;
+    checkTarget();
 
     final rename = argResults![_optRename] as String?;
     if (rename != null && allSystemTagNames.contains(rename)) {
@@ -248,18 +318,11 @@ class _TagModifyCommand extends _TagCommand {
 
     return withWorkspace((root, db) async {
       final tags = DriftTagRepository(db);
-      final existing = await tags.definitionByName(name);
-      if (existing == null) {
-        return fail(
-          exitRejected,
-          ConsoleFailure.tagMissing,
-          strings.noSuchTag(name),
-          subject: name,
-        );
-      }
+      final existing = await targetDefinition(tags);
+      if (existing == null) return exitRejected;
       // 이름을 옮길 자리가 이미 차 있으면 유니크 제약에 걸린다. 예외로 터지기 전에
       // 사유를 말한다.
-      if (rename != null && rename != name) {
+      if (rename != null && rename != existing.name) {
         if (await tags.definitionByName(rename) != null) {
           return fail(
             exitRejected,
@@ -297,7 +360,7 @@ class _TagModifyCommand extends _TagCommand {
 }
 
 /// 태그 정의를 지운다. 그 태그의 **부여도 함께** 사라진다.
-class _TagDeleteCommand extends _TagCommand {
+class _TagDeleteCommand extends _TagTargetCommand {
   _TagDeleteCommand(super.strings);
 
   @override
@@ -308,26 +371,18 @@ class _TagDeleteCommand extends _TagCommand {
 
   @override
   String get invocation =>
-      '$executableName tag delete <${strings.tokenTagName}>';
+      '$executableName tag delete <${strings.tokenTagId}>\n'
+      '       $executableName tag delete --$_optName <${strings.tokenTagName}>';
 
   @override
   Future<int> run() async {
-    if (rest.length != 1) usageException(strings.needTagName);
-    final name = tagName();
-    if (name == null) return exitRejected;
+    checkTarget();
 
     return withWorkspace((root, db) async {
       final tags = DriftTagRepository(db);
-      final existing = await tags.definitionByName(name);
+      final existing = await targetDefinition(tags);
       final id = existing?.id;
-      if (existing == null || id == null) {
-        return fail(
-          exitRejected,
-          ConsoleFailure.tagMissing,
-          strings.noSuchTag(name),
-          subject: name,
-        );
-      }
+      if (existing == null || id == null) return exitRejected;
       // 함께 지워지는 부여의 수를 **지우기 전에** 센다. 되돌릴 수 없는 조작이라
       // 무엇이 사라졌는지는 말해 줘야 한다.
       final removed = (await _countsByTag(db))[id] ?? 0;
@@ -351,8 +406,8 @@ class _TagDeleteCommand extends _TagCommand {
   }
 }
 
-/// 태그 정의를 낸다. 이름을 주면 그 하나만, 주지 않으면 전부.
-class _TagShowCommand extends CliCommand {
+/// 태그 정의를 낸다. 하나를 지목하면 그 하나만, 지목하지 않으면 전부.
+class _TagShowCommand extends _TagTargetCommand {
   _TagShowCommand(super.strings) {
     addWindowOptions(argParser, strings);
     addCountOption(argParser, strings);
@@ -365,11 +420,14 @@ class _TagShowCommand extends CliCommand {
   String get description => strings.tagShowDescription;
 
   @override
-  String get invocation => '$executableName tag show [${strings.tokenTagName}]';
+  String get invocation =>
+      '$executableName tag show [${strings.tokenTagId}]\n'
+      '       $executableName tag show --$_optName <${strings.tokenTagName}>';
 
   @override
   Future<int> run() async {
-    if (rest.length > 1) usageException(strings.tooManyNames);
+    checkTarget(optional: true);
+    final all = nameOption == null && rest.isEmpty;
 
     final window = resolveWindow(argResults!, strings);
     if (window case WindowUnreadable(:final message)) {
@@ -380,20 +438,13 @@ class _TagShowCommand extends CliCommand {
       final tags = DriftTagRepository(db);
       final counts = await _countsByTag(db);
       final List<TagDefinition> definitions;
-      if (rest.isEmpty) {
+      if (all) {
         definitions = (window as WindowResolved).window.apply(
           await tags.watchDefinitions().first,
         );
       } else {
-        final one = await tags.definitionByName(rest.first);
-        if (one == null) {
-          return fail(
-            exitRejected,
-            ConsoleFailure.tagMissing,
-            strings.noSuchTag(rest.first),
-            subject: rest.first,
-          );
-        }
+        final one = await targetDefinition(tags);
+        if (one == null) return exitRejected;
         definitions = [one];
       }
 
@@ -500,6 +551,7 @@ const String _optColor = 'color';
 const String _optClearColor = 'clear-color';
 const String _optRename = 'rename';
 const String _optType = 'type';
+const String _optName = 'name';
 
 /// 색 옵션의 자리 이름. **번역하지 않는다** — 값의 꼴 자체라 언어를 타지 않는다.
 const String _colorValueHelp = '#RRGGBB';

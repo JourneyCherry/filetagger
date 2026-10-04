@@ -457,6 +457,10 @@ class AppLocalizationsKo extends AppLocalizations {
       '가리키는 대상을 찾지 못한 링크 태그를 하나라도 가진 항목에 붙는 표식으로 값은 없습니다. 대상이 지워졌거나, 다른 태거에서 가져온 링크의 대상이 아직 이 폴더에 없을 때 생깁니다. 필터에서 \"있음\"으로 걸러 모아 두고, 각 링크 칩을 더블클릭해 다시 연결하거나 x로 지우면 됩니다.';
 
   @override
+  String get helpSystemTagDisconnected =>
+      '디스크에서 사라졌지만 아직 추적 중인(연결이 끊긴) 항목에 붙는 표식으로 값은 없습니다. 목록에서는 빨간 이름으로도 보입니다. 필터에서 \"있음\"으로 걸러 모아 두고, 원본을 찾아 다시 연결하거나 연결 끊긴 항목 제거로 정리하면 됩니다.';
+
+  @override
   String get tipHideFilesTitle => '목록에서 파일 감추기';
 
   @override

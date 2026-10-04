@@ -2,11 +2,12 @@ import 'package:args/args.dart';
 import 'package:filetagger/cli/query_options.dart';
 import 'package:filetagger/domain/entities/file_filter.dart';
 import 'package:filetagger/domain/entities/file_grouping.dart';
+import 'package:filetagger/domain/entities/file_sort.dart';
 import 'package:filetagger/domain/entities/system_tag.dart';
 import 'package:filetagger/domain/entities/tag_definition.dart';
 import 'package:filetagger/domain/entities/tag_value_type.dart';
 import 'package:filetagger/domain/usecases/filter_query_text.dart';
-import 'package:filetagger/domain/usecases/group_query_text.dart';
+import 'package:filetagger/domain/usecases/query_text_syntax.dart';
 import 'package:filetagger/domain/usecases/sort_query_text.dart';
 import 'package:filetagger/l10n/console_strings.dart';
 import 'package:filetagger/l10n/system_tag_names.dart';
@@ -24,31 +25,30 @@ QuerySpec _resolve(List<String> args) {
   final parser = ArgParser();
   addFilterOption(parser, consoleStringsFor(_locale));
   addSortGroupOptions(parser, consoleStringsFor(_locale));
-  return resolveQuery(
-    parser.parse(args),
-    definitions: _definitions,
-    localeName: _locale,
-  );
+  return resolveQuery(parser.parse(args), definitions: _definitions);
 }
+
+/// 시스템 태그 하나를 조건 문법으로 적은 것(음수라 탈출이 붙는다).
+String _system(SystemTag tag) => idToken(tag.id);
 
 void main() {
   group('읽지 못한 조각', () {
     test('조건에 오타가 있으면 통째로 거부한다', () {
-      final spec = _resolve(['--filter', '없는태그==1']);
+      final spec = _resolve(['--filter', '99==1']);
 
       // 조용히 버리면 고르는 집합이 뒤집힌 채 명령이 돈다.
       expect(spec, isA<QueryUnreadable>());
-      expect((spec as QueryUnreadable).problems.single, contains('없는태그'));
+      expect((spec as QueryUnreadable).problems.single, contains('99'));
     });
 
     test('어긋난 조각이 어느 옵션의 것인지 말한다', () {
-      final spec = _resolve(['--sort', '없는태그']);
+      final spec = _resolve(['--sort', '99']);
 
       expect((spec as QueryUnreadable).problems.single, contains('--sort'));
     });
 
     test('성한 조각이 섞여 있어도 거부한다', () {
-      final spec = _resolve(['--filter', '작가==김 없는태그']);
+      final spec = _resolve(['--filter', '1==김 99']);
 
       expect(spec, isA<QueryUnreadable>());
     });
@@ -73,53 +73,75 @@ void main() {
       expect(spec.hasFilter, isTrue);
     });
 
-    test('태그 조건이 정의 id로 풀린다', () {
-      final spec = _resolve(['--filter', '작가==김']) as QueryResolved;
-
-      expect(spec.filter.conditions.single.tagDefinitionId, 1);
-    });
-
     test('정렬은 적은 차례를 지킨다', () {
-      final spec = _resolve(['--sort', '별점 작가']) as QueryResolved;
+      final spec = _resolve(['--sort', '2 1']) as QueryResolved;
 
       expect([for (final k in spec.sort.keys) k.tagDefinitionId], [2, 1]);
     });
   });
 
-  group('시스템 태그', () {
-    test('조건이 시스템 태그를 이름으로 짚는다', () {
+  group('id로 적는다', () {
+    test('태그를 id로 짚는다', () {
+      final spec = _resolve(['--filter', '1==김']) as QueryResolved;
+
+      expect(spec.filter.conditions.single.tagDefinitionId, 1);
+    });
+
+    test('이름은 받지 않는다', () {
+      // 콘솔은 노드·태그를 id로 지목한다 — 조건만 이름을 받으면 규칙이 둘로 갈린다.
+      expect(_resolve(['--filter', '작가==김']), isA<QueryUnreadable>());
       final name = systemTagNamesFor(_locale)[SystemTag.extension]!;
+      expect(_resolve(['--filter', '$name==jpg']), isA<QueryUnreadable>());
+    });
 
-      final spec = _resolve(['--filter', '$name==jpg']) as QueryResolved;
+    test('시스템 태그의 음수 id는 탈출하거나 인용해 적는다', () {
+      final escaped =
+          _resolve(['--filter', '${_system(SystemTag.extension)}==jpg'])
+              as QueryResolved;
+      final quoted =
+          _resolve([
+                '--filter',
+                '$kQueryQuote${SystemTag.extension.id}$kQueryQuote==jpg',
+              ])
+              as QueryResolved;
 
-      // 이것이 서지 않으면 콘솔의 필터는 반만 도는 셈이다.
       expect(
-        spec.filter.conditions.single.tagDefinitionId,
+        escaped.filter.conditions.single.tagDefinitionId,
+        SystemTag.extension.id,
+      );
+      expect(
+        quoted.filter.conditions.single.tagDefinitionId,
         SystemTag.extension.id,
       );
     });
 
-    test('다른 언어로 적힌 이름도 읽는다', () {
-      final english = systemTagNamesFor('en')[SystemTag.extension]!;
+    test('맨 앞의 접두사는 여전히 제외·내림차순이다', () {
+      // 탈출하지 않은 음수 id는 "그 양수 id를 제외"로 읽힌다 — 이것이 탈출이 필요한 이유다.
+      final filter =
+          _resolve([
+                '--filter',
+                '$kFilterExcludePrefix${_system(SystemTag.keyword)}',
+              ])
+              as QueryResolved;
+      final sort =
+          _resolve([
+                '--sort',
+                '$kSortDescendingPrefix${_system(SystemTag.fileSize)}',
+              ])
+              as QueryResolved;
 
-      final spec = _resolve(['--filter', '$english==jpg']) as QueryResolved;
-
-      // 남이 적어 준 스크립트가 어느 언어로 쓰였는지 알 수 없다.
-      expect(
-        spec.filter.conditions.single.tagDefinitionId,
-        SystemTag.extension.id,
-      );
+      final condition = filter.filter.conditions.single;
+      expect(condition.tagDefinitionId, SystemTag.keyword.id);
+      expect(condition.exclude, isTrue);
+      expect(sort.sort.keys.single.tagDefinitionId, SystemTag.fileSize.id);
+      expect(sort.sort.keys.single.direction, SortDirection.descending);
     });
   });
 
   group('폴더 계층', () {
-    /// 이름에 공백이 있으면 조건 문법의 인용이 필요하다(화면이 캡슐을 되펼칠 때 쓰는
-    /// 것과 같은 토큰).
-    String token() => groupTagToken(
-      folderHierarchyDefinition(folderHierarchyNameFor(_locale)),
-    );
+    String token() => idToken(kFolderHierarchyGroupId);
 
-    test('그룹에서는 폴더 계층 키가 선다', () {
+    test('그룹에서는 폴더 계층 키가 id로 선다', () {
       final spec = _resolve(['--group', token()]) as QueryResolved;
 
       expect(spec.grouping.hasFolderHierarchy, isTrue);
@@ -134,32 +156,8 @@ void main() {
     });
   });
 
-  group('이름의 공백', () {
-    test('인용하면 여러 낱말짜리 이름도 한 조각이다', () {
-      final name = systemTagNamesFor(_locale)[SystemTag.modifiedTime]!;
-
-      final spec =
-          _resolve(['--filter', '"$name">2026-01-01']) as QueryResolved;
-
-      expect(
-        spec.filter.conditions.single.tagDefinitionId,
-        SystemTag.modifiedTime.id,
-      );
-    });
-
-    test('인용하지 않으면 낱말마다 조각이 되어 어긋난다', () {
-      final name = systemTagNamesFor(_locale)[SystemTag.modifiedTime]!;
-
-      // 화면의 조건 줄과 같은 문법이라, 공백이 든 이름은 콘솔에서도 인용해야 한다.
-      expect(_resolve(['--filter', name]), isA<QueryUnreadable>());
-    });
-  });
-
   group('문법 안내', () {
-    final help = filterHelpText(
-      consoleStringsFor(_locale),
-      localeName: _locale,
-    );
+    final help = filterHelpText(consoleStringsFor(_locale));
 
     test('연산자 토큰을 하나도 빠뜨리지 않는다', () {
       // 안내가 토큰 표에서 뽑아 쓰는지를 지킨다 — 손으로 적기 시작하면 문법을
@@ -180,8 +178,9 @@ void main() {
       }
     });
 
-    test('폴더 계층 키를 그 언어의 이름으로 낸다', () {
-      expect(help, contains(folderHierarchyNameFor(_locale)));
+    test('폴더 계층 키와 음수 id 표기를 코드가 쥔 값으로 낸다', () {
+      expect(help, contains(idToken(kFolderHierarchyGroupId)));
+      expect(help, contains(kQueryEscape));
     });
   });
 }

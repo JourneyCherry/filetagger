@@ -462,6 +462,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'A valueless marker attached to any item holding at least one link tag whose target cannot be found. It appears when the target was deleted, or when a link imported from another tagger points at something that is not in this folder yet. Filter with \"exists\" to gather them, then double-click each link chip to reconnect it or press x to remove it.';
 
   @override
+  String get helpSystemTagDisconnected =>
+      'A valueless marker attached to any item that is gone from disk but still tracked (disconnected). The list also shows these with a red name. Filter with \"exists\" to gather them, then find the original to reconnect it or clean them up with Remove Disconnected Items.';
+
+  @override
   String get tipHideFilesTitle => 'Hiding Files From the List';
 
   @override

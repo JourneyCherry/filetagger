@@ -54,9 +54,10 @@ abstract class ConsoleStrings {
   // ── 사용법에 넣는 자리 이름 ──
 
   String get tokenPath;
-  String get tokenTarget;
-  String get tokenTag;
+  String get tokenNodeId;
+  String get tokenTagId;
   String get tokenTagName;
+  String get tokenKeywordName;
   String get tokenNewName;
   String get tokenChanges;
   String get tokenValue;
@@ -80,7 +81,13 @@ abstract class ConsoleStrings {
   String get optJsonHelp;
   String get optLangHelp;
   String get optAutoScanHelp;
+
+  /// 손대기 전에 먼저 훑는 옵션. 보류가 없는 자리(id 지목)의 `--auto-scan`이다.
+  String get optScanFirstHelp;
   String get optCountHelp;
+
+  /// id를 받는 자리에 정수가 아닌 것을 준 경우.
+  String notAnId(String raw);
 
   /// 사람용 출력 맨 윗줄에서 낸 것이 몇 개인지 말하는 표식.
   String get labelTotal;
@@ -102,6 +109,10 @@ abstract class ConsoleStrings {
   String get optFilterHelpHelp;
   String get filterHelpHeading;
 
+  /// 태그를 id로 적는다는 것과, 음수 id(시스템 태그)를 적는 법. [excludePrefix]가 맨
+  /// 앞에서 다른 뜻을 가지므로 [escape]·[quote]로 그 글자를 이름의 일부로 만든다.
+  String filterHelpIds(String excludePrefix, String escape, String quote);
+
   /// 한 줄이 조각으로 나뉘는 규칙(인용부호와 탈출 문자).
   String filterHelpChunks(String quote, String escape);
 
@@ -121,8 +132,9 @@ abstract class ConsoleStrings {
   /// 정렬 조각의 방향 접두사.
   String filterHelpSort(String descendingPrefix, String randomPrefix);
 
-  /// 묶기 조각이 받는 것(태그 이름과 폴더 계층 키).
-  String filterHelpGroup(String folderHierarchyName);
+  /// 묶기 조각이 받는 것(태그 id와 폴더 계층 키). [folderHierarchyToken]은 폴더 계층
+  /// 키를 조건 문법으로 적은 것이다(코드가 쥔 id에서 만든다).
+  String filterHelpGroup(String folderHierarchyToken);
 
   // ── 낼 수량 ──
 
@@ -182,6 +194,9 @@ abstract class ConsoleStrings {
   String get optRenameHelp;
   String get optTypeHelp;
 
+  /// 태그를 id 대신 이름으로 지목하는 옵션.
+  String get optNameHelp;
+
   /// 도움말 꼬리에 붙는 값 유형 후보 목록의 머리.
   String get valueTypesHeading;
 
@@ -197,10 +212,14 @@ abstract class ConsoleStrings {
   String get labelRemovedAssignments;
 
   String get needTagName;
+  String get needTagIdOrName;
+  String get idOrName;
   String get needNameAndType;
-  String get tooManyNames;
+  String get oneTagOnly;
   String systemTagNotEditable(String name);
-  String noSuchTag(String name);
+
+  /// 지목한 태그가 없다. [raw]는 지목에 쓴 id 또는 이름이다.
+  String noSuchTag(String raw);
   String nameTaken(String name);
   String typeMismatch(String type);
   String unknownValueType(String raw);
@@ -215,10 +234,6 @@ abstract class ConsoleStrings {
   String get listDeleteDescription;
   String get listShowDescription;
 
-  String get optKeywordHelp;
-  String get optValueKeywordHelp;
-  String get optCreateKeywordHelp;
-  String get optKeepLinkHelp;
   String get optSystemHelp;
   String get optExportHelp;
   String get optExportToHelp;
@@ -236,15 +251,31 @@ abstract class ConsoleStrings {
   String get labelUnclassified;
 
   String get oneTargetOnly;
-  String get needTargetAndTag;
+  String get needNodeAndTag;
+  String get needTagId;
   String get targetOrFilter;
-  String get keywordWithFilter;
-  String noSuchTarget(String raw);
-
-  /// 같은 이름의 키워드가 있음을 알리는 줄. [keywordOption]은 종류를 지목하는 옵션의
-  /// 표기이며 **코드가 쥔 이름을 받아** 끼운다(조건 문법 안내와 같은 자리다).
-  String keywordWithSameName(String raw, String keywordOption);
+  String noSuchNode(String raw);
   String get noMatch;
+
+  // ── `node` ──
+
+  String get nodeDescription;
+  String get nodeAddDescription;
+  String get nodeModifyDescription;
+  String get nodeDeleteDescription;
+
+  String get needKeywordName;
+  String get needNodeAndName;
+  String get needNodeIds;
+
+  /// 키워드 이름 규칙에 어긋났다. [rule]은 어긋난 갈래의 이름이다.
+  String keywordNameInvalid(String raw, String rule);
+  String keywordNameTaken(String name);
+  String notKeyword(String raw);
+  String nodeConnected(String raw);
+
+  /// 지운 노드를 가리키던 링크 수의 이름표. 그 링크들은 미해결로 남는다.
+  String get labelBrokenLinks;
 
   // ── `scan` ──
 

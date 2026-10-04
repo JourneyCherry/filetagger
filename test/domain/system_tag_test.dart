@@ -223,7 +223,8 @@ void main() {
       for (final t in SystemTag.values)
         if (t != SystemTag.childFileCount &&
             t != SystemTag.keyword &&
-            t != SystemTag.unresolvedLink)
+            t != SystemTag.unresolvedLink &&
+            t != SystemTag.disconnected)
           t.id,
     });
     // 합성 부여이므로 assignment.id는 없다.
@@ -262,6 +263,14 @@ void main() {
       ),
       isNull,
     );
+  });
+
+  test('valueFor: 연결 끊김 표식은 연결 끊긴 노드에만 붙는다', () {
+    expect(
+      SystemTag.disconnected.valueFor(_file(missingSince: DateTime(2000))),
+      isNotNull,
+    );
+    expect(SystemTag.disconnected.valueFor(_file()), isNull);
   });
 
   group('미해결 링크 표식', () {

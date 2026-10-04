@@ -204,4 +204,5 @@ String systemTagDescription(AppLocalizations l10n, SystemTag tag) =>
       SystemTag.childFileCount => l10n.helpSystemTagChildFileCount,
       SystemTag.keyword => l10n.helpSystemTagKeyword,
       SystemTag.unresolvedLink => l10n.helpSystemTagUnresolvedLink,
+      SystemTag.disconnected => l10n.helpSystemTagDisconnected,
     };

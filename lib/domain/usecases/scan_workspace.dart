@@ -1,3 +1,6 @@
+import 'package:collection/collection.dart';
+
+import '../entities/file_node.dart';
 import '../entities/folder_manage_mode.dart';
 import '../entities/scan_progress.dart';
 import '../entities/scan_result.dart';
@@ -56,9 +59,17 @@ class ScanWorkspace {
       cancel: cancel,
       onProgress: (progress) {
         onProgress?.call(progress);
-        if (progress.newNodes.isEmpty) return;
+        // 직전 인덱스와 똑같이 관측된 노드는 미리 반영하지 않는다. 미리 반영의 몫은
+        // "먼저 보여 주기"인데 그 노드는 이미 보이고 있고, 쓰기마다 목록 전체가 다시
+        // 계산되므로 거의 그대로인 폴더를 다시 훑을 때 그 비용만 남는다. 관측 도장은
+        // 최종 반영이 모든 관측 노드를 덮어쓰며 찍는다([isSameObservation]).
+        final changed = [
+          for (final node in progress.newNodes)
+            if (!isSameObservation(priorIndex[node.path], node)) node,
+        ];
+        if (changed.isEmpty) return;
         applied = applied
-            .then((_) => _repository.applyPartialScan(progress.newNodes))
+            .then((_) => _repository.applyPartialScan(changed))
             // 미리 반영은 어디까지나 먼저 보여 주기 위한 것이라, 실패해도 스캔을
             // 접지 않는다 — 최종 정합은 아래 applyScan이 다시 맞춘다.
             .catchError((_) {});
@@ -88,4 +99,36 @@ class ScanWorkspace {
         (t.millisecondsSinceEpoch ~/ 1000) * 1000,
         isUtc: t.isUtc,
       );
+}
+
+/// 스캔이 관측한 [observed]가 직전 인덱스의 [prior]와 **저장되는 내용이 같은지** —
+/// 다시 써도 인덱스에 보이는 것이 하나도 바뀌지 않는지.
+///
+/// 미리 반영을 건너뛰어도 되는지 가르는 데 쓴다. 건너뛴 노드의 관측 도장은 최종
+/// 반영에서 찍히므로 "관측했으면 도장을 갱신한다"는 계약은 스캔 단위로 지켜진다 —
+/// 늦어지는 것은 스캔 도중의 시점뿐이다.
+///
+/// 연결 끊김으로 보존 중인 노드는 같지 않다(다시 보였다는 것 자체가 써야 할 변화다).
+/// 수정 시각은 저장 정밀도인 초 단위로 견준다. 식별자는 저장소가 붙이는 것이라
+/// 보지 않는다.
+bool isSameObservation(FileNode? prior, FileNode observed) {
+  if (prior == null || prior.isMissing) return false;
+  return prior.kind == observed.kind &&
+      prior.size == observed.size &&
+      _sameSecond(prior.modifiedAt, observed.modifiedAt) &&
+      prior.contentHashPrefix == observed.contentHashPrefix &&
+      prior.manageMode == observed.manageMode &&
+      prior.childSignature == observed.childSignature &&
+      prior.childFileCount == observed.childFileCount &&
+      prior.imageWidth == observed.imageWidth &&
+      prior.imageHeight == observed.imageHeight &&
+      prior.hasNestedWorkspace == observed.hasNestedWorkspace &&
+      _names.equals(prior.childImageNames, observed.childImageNames);
+}
+
+const _names = ListEquality<String>();
+
+bool _sameSecond(DateTime? a, DateTime? b) {
+  if (a == null || b == null) return a == b;
+  return a.millisecondsSinceEpoch ~/ 1000 == b.millisecondsSinceEpoch ~/ 1000;
 }

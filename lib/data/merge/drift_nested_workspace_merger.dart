@@ -108,6 +108,7 @@ class DriftNestedWorkspaceMerger implements NestedWorkspaceMerger {
                 imageWidth: Value(n.imageWidth),
                 imageHeight: Value(n.imageHeight),
                 childImageNames: Value(n.childImageNames),
+                hasNestedWorkspace: Value(n.hasNestedWorkspace),
               ),
               onConflict: DoUpdate(
                 (_) => FileNodesCompanion(lastSeenAt: Value(seenAt)),

@@ -667,7 +667,7 @@ class FileNodeTile extends StatelessWidget {
             tag: a,
             // 값 태그만 눌러 편집 가능. 시스템 태그는 수정 가능한 '파일 이름'만
             // 눌러 rename, 나머지는 표시 전용.
-            onPressed: isEditableAssignment(a)
+            onPressed: isEditableAssignment(a, node: node)
                 ? () => onEditAssignment(a)
                 : null,
           ),
@@ -694,7 +694,7 @@ class FileNodeTile extends StatelessWidget {
                   ringColor,
                   AssignedTagChip(
                     tag: a,
-                    onPressed: isEditableAssignment(a)
+                    onPressed: isEditableAssignment(a, node: node)
                         ? () => onEditAssignment(a)
                         : null,
                     // 시스템 태그는 제거할 수 없어 x 버튼을 달지 않는다.

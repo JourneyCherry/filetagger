@@ -41,6 +41,11 @@ void main() {
     expect(companion.imageHeight.value, 300);
   });
 
+  test('FileNodes 스키마에 중첩 워크스페이스 여부 컬럼이 반영된다', () {
+    const companion = FileNodesCompanion(hasNestedWorkspace: Value(true));
+    expect(companion.hasNestedWorkspace.value, isTrue);
+  });
+
   test('FileNodes 스키마에 노드 종류 컬럼이 반영된다', () {
     const companion = FileNodesCompanion(kind: Value(NodeKind.keyword));
     expect(companion.kind.value, NodeKind.keyword);

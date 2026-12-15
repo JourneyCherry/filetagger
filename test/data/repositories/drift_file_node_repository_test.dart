@@ -2,6 +2,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:filetagger/data/db/app_database.dart';
 import 'package:filetagger/data/repositories/drift_file_node_repository.dart';
+import 'package:filetagger/domain/entities/file_node.dart';
 import 'package:filetagger/domain/entities/folder_manage_mode.dart';
 import 'package:filetagger/domain/entities/node_kind.dart';
 import 'package:filetagger/domain/entities/tag_value_type.dart';
@@ -111,5 +112,29 @@ void main() {
     final row = await rowOf('a.png');
     expect(row, isNotNull);
     expect(row!.missingSince, isNotNull);
+  });
+
+  test('다음 스캔이 폴더 관측을 되살리는 데 쓰는 값이 저장했다 읽어도 그대로다', () async {
+    // 직속 구성이 그대로인 폴더는 다시 나열하지 않고 저장값을 되살리므로, 하나라도
+    // 왕복에서 빠지면 그 관측이 조용히 사라진다(중첩 여부가 빠지면 병합 결정이 지워진다).
+    final modified = DateTime(2026, 1, 2, 3, 4, 5);
+    await nodes.applyPartialScan([
+      FileNode(
+        path: 'box',
+        kind: NodeKind.directory,
+        modifiedAt: modified,
+        childSignature: 'sig',
+        childFileCount: 3,
+        childImageNames: const ['a.png', 'b.png'],
+        hasNestedWorkspace: true,
+      ),
+    ]);
+
+    final box = (await nodes.indexByPath())['box']!;
+    expect(box.modifiedAt, modified);
+    expect(box.childSignature, 'sig');
+    expect(box.childFileCount, 3);
+    expect(box.childImageNames, ['a.png', 'b.png']);
+    expect(box.hasNestedWorkspace, isTrue);
   });
 }

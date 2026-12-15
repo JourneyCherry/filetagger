@@ -23,7 +23,7 @@ class AppDatabase extends _$AppDatabase {
     : super(openWorkspaceDatabase(workspaceRoot));
 
   @override
-  int get schemaVersion => 13;
+  int get schemaVersion => 14;
 
   /// 각 단계는 **디스크의 실제 컬럼**을 보고 갈린다 — 지금의 테이블 정의를 그대로
   /// 믿고 옛 테이블을 참조하면, 나중에 생긴 컬럼과 앞선 단계가 지운 옛 컬럼이 서로
@@ -159,6 +159,12 @@ class AppDatabase extends _$AppDatabase {
         // 내부를 인덱싱하지 않는 폴더의 썸네일 재료(직속 이미지 이름). 다음 스캔이
         // 폴더에 채운다 — 그때까지 그 폴더들은 지금처럼 기본 아이콘만 보인다.
         await _addColumnIfMissing(m, fileNodes, fileNodes.childImageNames);
+      }
+      if (from < 14) {
+        // 폴더의 중첩 워크스페이스 관측. 기본값(거짓)으로 두어도 틀리지 않다 — 폴더를
+        // 다시 나열하지 않아도 되는 근거는 저장된 폴더 수정 시각인데, 옛 폴더 행에는
+        // 그 값이 없어 다음 스캔이 모든 폴더를 한 번 다시 나열하며 이 칸을 채운다.
+        await _addColumnIfMissing(m, fileNodes, fileNodes.hasNestedWorkspace);
       }
     },
     beforeOpen: (details) async {

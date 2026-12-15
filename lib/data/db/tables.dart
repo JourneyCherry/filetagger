@@ -75,6 +75,12 @@ class FileNodes extends Table {
   /// 한 문자열로 담아 이름에 어떤 글자가 들어와도 갈라지지 않게 한다.
   TextColumn get childImageNames => text().nullable()();
 
+  /// 폴더가 직속으로 자체 `.filetagger/`를 가졌는지(중첩 워크스페이스의 소유 폴더).
+  /// 다시 나열하지 않는 폴더의 병합 후보 관측을 되살리는 데 쓴다. "모름"이 없어
+  /// nullable로 두지 않는다 — 파일·키워드와 아직 나열하지 않은 폴더는 거짓이다.
+  BoolColumn get hasNestedWorkspace =>
+      boolean().withDefault(const Constant(false))();
+
   /// 마지막 스캔에서 관측된 시각. 삭제 감지/정리에 쓰인다.
   DateTimeColumn get lastSeenAt => dateTime()();
 

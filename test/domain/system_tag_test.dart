@@ -320,20 +320,57 @@ void main() {
     });
   });
 
-  test('systemAssignmentsFor: 미싱 노드와 저장 전(id 없음) 노드는 제외', () {
-    expect(_systemTags(_file(missingSince: DateTime(2024))), isEmpty);
+  test('systemAssignmentsFor: 저장 전(id 없음) 노드는 제외', () {
     expect(_systemTags(_file(id: null)), isEmpty);
   });
 
-  test('isEditableAssignment: 파일 이름만 편집 가능, 나머지 시스템 태그는 불가', () {
+  test('systemAssignmentsFor: 연결 끊긴 노드도 마지막으로 본 값과 연결 끊김 표식을 받는다', () {
+    // 빼면 연결 끊김 표식이 정작 그 노드에 붙지 않아 조건으로 골라 모을 수 없고,
+    // 이름·확장자로 찾을 때도 재연결할 노드가 빠진다.
     final tags = {
-      for (final t in _systemTags(_file(imageWidth: 4, imageHeight: 2)))
-        t.tagDefinitionId: t,
+      for (final t in _systemTags(
+        _file(path: 'a/book.zip', missingSince: DateTime(2024)),
+      ))
+        t.tagDefinitionId: t.value,
     };
-    expect(isEditableAssignment(tags[SystemTag.fileName.id]!), isTrue);
-    expect(isEditableAssignment(tags[SystemTag.fileSize.id]!), isFalse);
-    expect(isEditableAssignment(tags[SystemTag.imageWidth.id]!), isFalse);
-    expect(isEditableAssignment(tags[SystemTag.imageHeight.id]!), isFalse);
+    expect(tags, contains(SystemTag.disconnected.id));
+    expect(tags[SystemTag.fileName.id], 'book.zip');
+    expect(tags[SystemTag.extension.id], 'zip');
+    expect(tags[SystemTag.fileSize.id], '100');
+  });
+
+  test('isEditableAssignment: 파일 이름만 편집 가능, 나머지 시스템 태그는 불가', () {
+    final node = _file(imageWidth: 4, imageHeight: 2);
+    final tags = {for (final t in _systemTags(node)) t.tagDefinitionId: t};
+    bool editable(SystemTag t) => isEditableAssignment(tags[t.id]!, node: node);
+    expect(editable(SystemTag.fileName), isTrue);
+    expect(editable(SystemTag.fileSize), isFalse);
+    expect(editable(SystemTag.imageWidth), isFalse);
+    expect(editable(SystemTag.imageHeight), isFalse);
+  });
+
+  test('isEditableAssignment: 연결 끊긴 노드는 파일 이름도 편집할 수 없다', () {
+    // 이름 편집은 디스크 rename인데 원본이 디스크에 없다.
+    final node = _file(missingSince: DateTime(2024));
+    final name = _systemTags(
+      node,
+    ).firstWhere((t) => t.tagDefinitionId == SystemTag.fileName.id);
+    expect(isEditableAssignment(name, node: node), isFalse);
+
+    // 사용자 태그는 노드에 매인 것이라 연결이 끊겨도 그대로 편집된다.
+    final user = AssignedTag(
+      assignment: const TagAssignment(
+        fileNodeId: 1,
+        tagDefinitionId: 9,
+        value: '5',
+      ),
+      definition: const TagDefinition(
+        id: 9,
+        name: '평점',
+        valueType: TagValueType.number,
+      ),
+    );
+    expect(isEditableAssignment(user, node: node), isTrue);
   });
 
   test('시스템 태그 정의는 회색용(isSystem)·색 미지정이다', () {

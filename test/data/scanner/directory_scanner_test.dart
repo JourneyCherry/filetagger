@@ -326,6 +326,178 @@ void main() {
     });
   });
 
+  group('직속 구성이 그대로인 불투명 폴더 재나열 생략', () {
+    // 판정이 테스트 머신의 파일 시스템을 타지 않도록 믿음 여부를 고정한다.
+    const trusting = DirectoryScanner(trustDirectoryTimestamps: true);
+    const doubting = DirectoryScanner(trustDirectoryTimestamps: false);
+
+    Future<DateTime> folderModified(String relative) async =>
+        (await Directory(p.join(root.path, relative)).stat()).modified;
+
+    // 디스크와 다른 관측을 지닌 직전 인덱스 노드. 재사용되면 이 값들이 그대로 나오고,
+    // 다시 나열하면 디스크의 값(파일 하나, 이미지 없음, 중첩 없음)이 나온다.
+    FileNode storedBox({
+      required DateTime? modifiedAt,
+      FolderManageMode? manageMode,
+    }) => FileNode(
+      path: 'box',
+      kind: NodeKind.directory,
+      manageMode: manageMode,
+      modifiedAt: modifiedAt,
+      childSignature: 'stored-signature',
+      childFileCount: 99,
+      childImageNames: const ['stored.png'],
+      hasNestedWorkspace: true,
+    );
+
+    test('수정 시각이 그대로면 나열하지 않고 저장된 관측을 되살린다', () async {
+      await touchFile('box/a.txt');
+      final modified = await folderModified('box');
+
+      final result = await trusting.scan(
+        root.path,
+        priorIndex: {'box': storedBox(modifiedAt: modified)},
+      );
+      final box = result.nodes.firstWhere((n) => n.path == 'box');
+
+      expect(box.childFileCount, 99);
+      expect(box.childSignature, 'stored-signature');
+      expect(box.childImageNames, ['stored.png']);
+      expect(box.modifiedAt, modified);
+      // 나열에서 나오던 병합 후보도 저장값으로 되살아나야 병합 결정이 지워지지 않는다.
+      expect(result.nestedFiletaggerDirs, contains('box'));
+    });
+
+    test('명시한 관리 방식은 되살린 노드에도 그대로 실린다', () async {
+      await touchFile('box/a.txt');
+      final modified = await folderModified('box');
+
+      final result = await trusting.scan(
+        root.path,
+        priorIndex: {
+          'box': storedBox(
+            modifiedAt: modified,
+            manageMode: FolderManageMode.opaque,
+          ),
+        },
+      );
+      final box = result.nodes.firstWhere((n) => n.path == 'box');
+
+      expect(box.childFileCount, 99);
+      expect(box.manageMode, FolderManageMode.opaque);
+    });
+
+    test('수정 시각이 다르면 다시 나열한다', () async {
+      await touchFile('box/a.txt');
+      final modified = await folderModified('box');
+
+      final result = await trusting.scan(
+        root.path,
+        priorIndex: {
+          'box': storedBox(
+            modifiedAt: modified.subtract(const Duration(hours: 1)),
+          ),
+        },
+      );
+      final box = result.nodes.firstWhere((n) => n.path == 'box');
+
+      expect(box.childFileCount, 1);
+      expect(box.childImageNames, isEmpty);
+      expect(result.nestedFiletaggerDirs, isNot(contains('box')));
+    });
+
+    test('저장된 수정 시각이 없으면 다시 나열한다', () async {
+      await touchFile('box/a.txt');
+
+      final result = await trusting.scan(
+        root.path,
+        priorIndex: {'box': storedBox(modifiedAt: null)},
+      );
+
+      expect(result.nodes.firstWhere((n) => n.path == 'box').childFileCount, 1);
+    });
+
+    test('수정 시각을 믿지 않는 파일 시스템이면 늘 나열한다', () async {
+      await touchFile('box/a.txt');
+      final modified = await folderModified('box');
+
+      final result = await doubting.scan(
+        root.path,
+        priorIndex: {'box': storedBox(modifiedAt: modified)},
+      );
+
+      expect(result.nodes.firstWhere((n) => n.path == 'box').childFileCount, 1);
+    });
+
+    test('지난번에 내부를 인덱싱하던 폴더는 불투명이 된 뒤 한 번 나열한다', () async {
+      // 내부를 인덱싱하던 폴더의 행은 직속 이미지 이름을 비워 두어, 그대로 되살리면
+      // 불투명 폴더의 썸네일 재료가 빠진다.
+      await writePng('box/a.png');
+      final modified = await folderModified('box');
+
+      final result = await trusting.scan(
+        root.path,
+        priorIndex: {
+          'box': storedBox(modifiedAt: modified),
+          'box/a.png': const FileNode(path: 'box/a.png', kind: NodeKind.file),
+        },
+      );
+      final box = result.nodes.firstWhere((n) => n.path == 'box');
+
+      expect(box.childFileCount, 1);
+      expect(box.childImageNames, ['a.png']);
+    });
+
+    test('내부를 인덱싱하는 폴더는 수정 시각이 그대로여도 나열한다', () async {
+      await touchFile('box/a.txt');
+      final modified = await folderModified('box');
+
+      final result = await trusting.scan(
+        root.path,
+        priorIndex: {
+          'box': storedBox(
+            modifiedAt: modified,
+            manageMode: FolderManageMode.managed,
+          ),
+        },
+      );
+
+      expect(result.nodes.firstWhere((n) => n.path == 'box').childFileCount, 1);
+      expect(result.nodes.map((n) => n.path), contains('box/a.txt'));
+    });
+
+    test('나열과 같은 순간에 바뀐 폴더는 수정 시각을 비워 둔다', () async {
+      // 방금 만든 폴더는 수정 시각이 나열 시각에 붙어 있어, 그 나열이 이후의 변경까지
+      // 담았다고 보증할 수 없다.
+      await touchFile('box/a.txt');
+
+      final result = await trusting.scan(root.path);
+
+      expect(
+        result.nodes.firstWhere((n) => n.path == 'box').modifiedAt,
+        isNull,
+      );
+    });
+  });
+
+  group('폴더 수정 시각의 보증', () {
+    final listedAt = DateTime(2024, 3, 7, 12);
+
+    test('나열보다 충분히 앞선 수정 시각은 그대로 적는다', () {
+      final modified = listedAt.subtract(const Duration(hours: 1));
+      expect(vouchedFolderModifiedAt(modified, listedAt), modified);
+    });
+
+    test('나열과 같은 순간의 수정 시각은 비운다', () {
+      expect(vouchedFolderModifiedAt(listedAt, listedAt), isNull);
+    });
+
+    test('나열보다 뒤인 수정 시각(시계 어긋남)도 비운다', () {
+      final modified = listedAt.add(const Duration(hours: 1));
+      expect(vouchedFolderModifiedAt(modified, listedAt), isNull);
+    });
+  });
+
   test('루트 자신의 .filetagger/는 스캔에서 제외하고 병합 후보도 아니다', () async {
     await touchFile('$filetaggerDirName/$databaseFileName');
     await touchFile('keep.txt');

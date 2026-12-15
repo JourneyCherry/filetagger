@@ -23,7 +23,9 @@ enum SystemTag {
   /// 파일 크기(바이트). 폴더는 값 없음.
   fileSize(id: -1, valueType: TagValueType.number),
 
-  /// 마지막 수정 시각.
+  /// 마지막 수정 시각. 파일은 내용이, 폴더는 직속 항목 구성(생성·삭제·이름 변경)이
+  /// 마지막으로 바뀐 때다([FileNode.modifiedAt]). 키워드는 값 없음이고, 폴더도 막
+  /// 바뀌어 스캔이 그 시각을 보증하지 못한 동안은 값 없음이다.
   modifiedTime(id: -2, valueType: TagValueType.date),
 
   /// 파일 확장자(점 제외, 소문자). 폴더·확장자 없는 파일은 값 없음.
@@ -200,10 +202,15 @@ bool isSystemTagId(int id) => id < 0;
 /// [purgeRetiredFromViewSettings]·[purgeRetiredFromPresets]이다.
 bool isRetiredSystemTagId(int id) => isSystemTagId(id) && _tagsById[id] == null;
 
-/// 이 부여를 칩에서 눌러 값을 편집할 수 있는지. 시스템 태그는 수정 가능한 것
-/// (파일 이름)만, 사용자 태그는 값을 갖는 것만 편집 가능하다.
-bool isEditableAssignment(AssignedTag tag) {
+/// [node]에 붙은 이 부여를 칩에서 눌러 값을 편집할 수 있는지. 시스템 태그는 수정
+/// 가능한 것(파일 이름)만, 사용자 태그는 값을 갖는 것만 편집 가능하다.
+///
+/// 연결 끊긴 노드의 시스템 태그는 편집할 수 없다 — 그 편집은 디스크의 원본을 고치는
+/// 것인데(파일 이름이면 실제 rename) 원본이 디스크에 없다. 사용자 태그는 노드에 매인
+/// 것이라 연결이 끊겨도 그대로 편집된다.
+bool isEditableAssignment(AssignedTag tag, {required FileNode node}) {
   if (isSystemTagId(tag.tagDefinitionId)) {
+    if (node.isMissing) return false;
     return systemTagById(tag.tagDefinitionId)?.editable ?? false;
   }
   return tag.definition.hasValue;
@@ -225,9 +232,14 @@ TagDefinition systemTagDefinitionNamed(SystemTag tag, String name) =>
       isSystem: true,
     );
 
-/// [node]가 가지는 시스템 태그의 부여 기록(값 있는 것만). 실제 존재하는 저장된
-/// 노드에만 붙인다 — 연결 끊김(미싱) 노드와 아직 저장 전(id 없음) 노드는 제외한다.
-/// 합성 부여이므로 [TagAssignment.id]는 null이다.
+/// [node]가 가지는 시스템 태그의 부여 기록(값 있는 것만). 저장된 노드에만 붙인다 —
+/// 아직 저장 전(id 없음) 노드는 부여가 가리킬 자리가 없어 제외한다. 합성 부여이므로
+/// [TagAssignment.id]는 null이다.
+///
+/// **연결 끊긴 노드도 받는다.** 크기·수정 시각·확장자 등은 디스크에서 사라지기 전 마지막
+/// 으로 본 값이다. 빼면 [SystemTag.disconnected]가 정작 그 노드들에 붙지 않아 연결 끊김
+/// 조건이 아무것도 못 고르고, 이름·확장자로 찾을 때도 재연결할 노드가 빠진다. 연결 끊긴
+/// 노드에서 원본을 고치는 편집은 [isEditableAssignment]가 막는다.
 ///
 /// [assignments]는 그 노드의 **사용자 태그 부여 목록**이다. 시스템 태그 대부분은
 /// 노드 하나만 보고 계산되지만 [SystemTag.unresolvedLink]는 부여를 봐야 알 수 있어,
@@ -241,7 +253,7 @@ List<AssignedTag> systemAssignmentsFor(
   List<AssignedTag> assignments = const [],
 }) {
   final nodeId = node.id;
-  if (nodeId == null || node.isMissing) return const [];
+  if (nodeId == null) return const [];
   final result = <AssignedTag>[];
   for (final t in SystemTag.values) {
     final value = t.valueFor(node, assignments: assignments);

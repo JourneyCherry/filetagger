@@ -16,6 +16,7 @@ import '../../domain/entities/scan_progress.dart';
 import '../../domain/entities/scan_result.dart';
 import '../../domain/repositories/workspace_scanner.dart';
 import '../../domain/usecases/folder_index_scope.dart';
+import 'directory_timestamp_trust.dart';
 import 'hidden_entry.dart';
 import 'image_dimensions.dart';
 
@@ -28,9 +29,76 @@ class _PendingFile {
   final String relativePath;
 }
 
+/// 한 번의 스캔 동안 순회가 나눠 쓰는 것들. 폴더마다 바뀌는 것(폴더·모드·stat)은
+/// 순회 함수의 인자로 넘기고, 스캔 전체에 걸친 것만 여기 묶는다.
+class _WalkContext {
+  _WalkContext({
+    required this.workspaceRoot,
+    required this.priorIndex,
+    required this.nodes,
+    required this.indexFile,
+    required this.nestedFiletaggerDirs,
+    required this.unreadableDirs,
+    required this.progress,
+    required this.isCancelled,
+    required this.timestampTrust,
+    required this.foldersIndexedBefore,
+    required this.statPool,
+  });
+
+  final String workspaceRoot;
+
+  /// 직전 인덱스(경로 → 노드). 폴더 관리 방식 override와 재사용할 관측의 출처.
+  final Map<String, FileNode> priorIndex;
+
+  /// 결과로 돌려줄 폴더 노드(파일 노드는 인덱싱이 끝난 뒤 따로 더한다).
+  final List<FileNode> nodes;
+
+  /// 만난 파일을 인덱싱에 맡긴다(기다리지 않는다).
+  final void Function(_PendingFile file) indexFile;
+
+  final List<String> nestedFiletaggerDirs;
+  final List<String> unreadableDirs;
+  final _ProgressReporter progress;
+  final bool Function() isCancelled;
+
+  /// 폴더 수정 시각을 믿어도 되는 자리인지.
+  final DirectoryTimestampTrust timestampTrust;
+
+  /// 직전 인덱스에 직속 자식 노드가 하나라도 있던 폴더들 — 지난 스캔에서 내부를
+  /// 인덱싱했던 폴더다(루트는 빈 문자열).
+  final Set<String> foldersIndexedBefore;
+
+  /// 하위 폴더 stat을 겹쳐 띄우는 일꾼.
+  final Pool statPool;
+}
+
+/// 폴더를 [listedAt]에 나열했을 때, 그 나열을 보증하는 수정 시각으로 [modified]를
+/// 적어도 되는지 보고, 되면 그대로, 안 되면 null을 돌려준다.
+///
+/// 폴더의 수정 시각은 다음 스캔이 "직속 구성이 그대로다"를 판정하는 근거라, 나열이
+/// **그 시각 이후의 변경을 빠짐없이 담았을 때만** 적는다. 수정 시각이 나열 시각에 너무
+/// 가까우면, 나열 직후 같은 초 안에 생긴 변경이 수정 시각을 바꾸지 않은 것처럼 보여
+/// (초 정밀도로 비교하므로) 다음 스캔이 그 변경을 영영 놓칠 수 있다. 그런 폴더는 값을
+/// 비워 두어 다음 스캔이 다시 나열하게 한다 — 표시에서 잠깐 수정 시각이 빠지는 것이
+/// 바뀐 폴더를 놓치는 것보다 낫다. 시계가 거꾸로 가 수정 시각이 나열보다 뒤인 것도
+/// 같은 쪽으로 떨어진다.
+DateTime? vouchedFolderModifiedAt(DateTime modified, DateTime listedAt) {
+  if (listedAt.difference(modified) < DirectoryScanner._settleWindow) {
+    return null;
+  }
+  return modified;
+}
+
 /// dart:io 기반 재귀 디렉토리 스캐너.
 class DirectoryScanner implements WorkspaceScanner {
-  const DirectoryScanner();
+  /// [trustDirectoryTimestamps]는 폴더 수정 시각을 "직속 구성이 그대로다"의 근거로
+  /// 믿을지 정한다. null이면 관리 폴더가 놓인 파일 시스템을 보고 판정하고
+  /// ([DirectoryTimestampTrust.detect]), 참·거짓이면 그대로 따른다 — 판정이 실행
+  /// 환경(테스트 머신의 파일 시스템)을 타지 않아야 하는 테스트용이다.
+  const DirectoryScanner({this.trustDirectoryTimestamps});
+
+  final bool? trustDirectoryTimestamps;
 
   /// 이동 추적용 부분 해시를 계산할 때 파일 앞에서 읽는 최대 바이트 수.
   /// 큰 파일도 한 번의 짧은 읽기로 끝나도록 상한을 둔다.
@@ -42,6 +110,12 @@ class DirectoryScanner implements WorkspaceScanner {
   /// 없는 첫 스캔에서 차이가 크다(따라오지 못할 만큼 올리면 이득 없이 다른 I/O만
   /// 굶기므로 상한을 둔다).
   static const int _fileIoConcurrency = 16;
+
+  /// 폴더를 나열한 시각과 그 폴더의 수정 시각이 이보다 가까우면 그 나열을 보증하지
+  /// 않는다([vouchedFolderModifiedAt]). 수정 시각은 초 정밀도로 저장되고 stat도
+  /// 플랫폼에 따라 초 단위로 잘라 돌려주므로, 나열 직후 **같은 초 안에** 생긴 변경은
+  /// 수정 시각을 바꾸지 않은 것처럼 보인다 — 그 몫과 시계의 잔떨림을 덮을 만큼이다.
+  static const Duration _settleWindow = Duration(seconds: 2);
 
   @override
   Future<ScanResult> scan(
@@ -61,7 +135,13 @@ class DirectoryScanner implements WorkspaceScanner {
     // 저마다 동기 구간을 품고 있어, 화면 isolate에서 돌면 폴더가 클수록 그 시간만큼
     // 프레임이 멈춘다(앱이 멎은 것처럼 보인다). 결과는 순수 데이터라 그대로 건너온다.
     if (onProgress == null && cancel == null) {
-      return _runInIsolate(workspaceRoot, priorIndex, rootManageMode, null);
+      return _runInIsolate(
+        workspaceRoot,
+        priorIndex,
+        rootManageMode,
+        null,
+        trustDirectoryTimestamps,
+      );
     }
 
     // isolate와 주고받을 채널. 진행 보고는 이리로 건너오고, 취소는 그 반대 방향이라
@@ -86,6 +166,7 @@ class DirectoryScanner implements WorkspaceScanner {
         priorIndex,
         rootManageMode,
         updates.sendPort,
+        trustDirectoryTimestamps,
       );
       // 취소 신호가 isolate에 닿기까지는 왕복이 걸려, 짧은 스캔은 신호보다 먼저 제
       // 힘으로 끝난다. 취소 여부의 단일 출처는 손잡이 자신이므로 결과를 넘기기 직전에
@@ -115,9 +196,16 @@ class DirectoryScanner implements WorkspaceScanner {
     Map<String, FileNode> priorIndex,
     FolderManageMode rootManageMode,
     SendPort? updates,
+    bool? trustDirectoryTimestamps,
   ) {
     return Isolate.run(
-      () => _scanTree(workspaceRoot, priorIndex, rootManageMode, updates),
+      () => _scanTree(
+        workspaceRoot,
+        priorIndex,
+        rootManageMode,
+        updates,
+        trustDirectoryTimestamps,
+      ),
     );
   }
 
@@ -128,6 +216,7 @@ class DirectoryScanner implements WorkspaceScanner {
     Map<String, FileNode> priorIndex,
     FolderManageMode rootManageMode,
     SendPort? updates,
+    bool? trustDirectoryTimestamps,
   ) async {
     // 취소를 받을 창구. 만들자마자 밖으로 부쳐 둔다 — 신호가 오면 플래그만 세우고,
     // 순회와 파일 읽기가 다음 await 자리에서 그것을 보고 접는다.
@@ -149,22 +238,38 @@ class DirectoryScanner implements WorkspaceScanner {
     // 맡기고 기다리지 않으므로, 나열과 파일 읽기가 겹쳐 돌고 파일 노드도 순회
     // 도중에 나온다.
     final pool = Pool(_fileIoConcurrency);
-    await _walk(
-      dir: Directory(workspaceRoot),
+    // 하위 폴더 stat을 겹쳐 띄우는 일꾼. 이유(대기를 겹친다)가 파일 I/O와 같아 상한도
+    // 같지만 일꾼은 따로 둔다 — 같은 줄에 서면 순회가 앞서 맡긴 파일 읽기가 다 빠지기를
+    // 기다리게 되어, 파일을 먼저 넘기고 내려가는 순서가 무색해진다.
+    final statPool = Pool(_fileIoConcurrency);
+    final context = _WalkContext(
       workspaceRoot: workspaceRoot,
-      isRoot: true,
-      effectiveMode: rootManageMode,
-      storedOverride: null,
+      priorIndex: priorIndex,
       nodes: nodes,
       indexFile: (file) => fileTasks.add(
         _indexFileTask(pool, file, priorIndex, progress, isCancelled),
       ),
       nestedFiletaggerDirs: nested,
       unreadableDirs: unreadable,
-      priorIndex: priorIndex,
       progress: progress,
       isCancelled: isCancelled,
+      timestampTrust: switch (trustDirectoryTimestamps) {
+        null => DirectoryTimestampTrust.detect(workspaceRoot),
+        final fixed => DirectoryTimestampTrust.fixed(fixed),
+      },
+      foldersIndexedBefore: {
+        for (final node in priorIndex.values) parentDirPath(node.path),
+      },
+      statPool: statPool,
     );
+    await _walk(
+      context,
+      dir: Directory(workspaceRoot),
+      isRoot: true,
+      effectiveMode: rootManageMode,
+      storedOverride: null,
+      stat: null,
+    ).whenComplete(statPool.close);
     // 순회 몫이 끝나는 자리에서 지금까지의 수를 한 번 확정해 보낸다(아직 읽는
     // 중인 파일이 남아 있어도 나열은 여기서 끝난다).
     progress.flush();
@@ -189,28 +294,45 @@ class DirectoryScanner implements WorkspaceScanner {
   /// [dir]을 인덱싱한다. 루트가 아니면 자기 자신을 폴더 노드로 추가(override는
   /// 그대로 보존)하고, effective 모드가 불투명이면 내부(자식 노드·재귀)를 건너뛴다.
   /// override 없는 하위 폴더는 부모의 effective 모드에서 상속한다. 만난 파일은
-  /// 그 자리에서 [indexFile]에 넘겨 인덱싱을 띄우되 **기다리지 않고** 순회를
-  /// 이어 간다.
+  /// 그 자리에서 [_WalkContext.indexFile]에 넘겨 인덱싱을 띄우되 **기다리지 않고**
+  /// 순회를 이어 간다.
   ///
-  /// 나열이 실패하면 루트는 예외로 끊고, 하위 폴더는 [unreadableDirs]에 실어 보고한다.
-  static Future<void> _walk({
+  /// [stat]은 부모가 미리 떠 둔 이 폴더의 stat이다(루트이거나 못 떴으면 null). 직속
+  /// 구성이 지난 스캔 그대로인 불투명 폴더는 나열하지 않고 저장된 관측을 되살린다
+  /// ([_reusedOpaqueFolder]).
+  ///
+  /// 나열이 실패하면 루트는 예외로 끊고, 하위 폴더는 못 읽은 폴더로 실어 보고한다.
+  static Future<void> _walk(
+    _WalkContext context, {
     required Directory dir,
-    required String workspaceRoot,
     required bool isRoot,
     required FolderManageMode effectiveMode,
     required FolderManageMode? storedOverride,
-    required List<FileNode> nodes,
-    required void Function(_PendingFile file) indexFile,
-    required List<String> nestedFiletaggerDirs,
-    required List<String> unreadableDirs,
-    required Map<String, FileNode> priorIndex,
-    required _ProgressReporter progress,
-    required bool Function() isCancelled,
+    required FileStat? stat,
   }) async {
     // 취소는 폴더 하나를 나열하는 사이사이에 본다. 나열 자체는 중간에 끊을 수 없으므로
     // 그 단위가 반응의 상한이다.
-    if (isCancelled()) return;
+    if (context.isCancelled()) return;
+    final workspaceRoot = context.workspaceRoot;
+    final progress = context.progress;
 
+    // 루트는 자기 자신을 노드로 만들지 않는다. 진행 표시에서는 빈 경로로 나타낸다.
+    final rel = isRoot ? '' : _relativePosix(workspaceRoot, dir.path);
+
+    if (!isRoot && effectiveMode == FolderManageMode.opaque) {
+      final reused = _reusedOpaqueFolder(context, rel, stat, storedOverride);
+      if (reused != null) {
+        if (reused.hasNestedWorkspace) context.nestedFiletaggerDirs.add(rel);
+        progress.folderScanned(rel, 0);
+        context.nodes.add(reused);
+        progress.nodeFound(reused);
+        return;
+      }
+    }
+
+    // 나열을 시작하는 시각. 이 폴더의 수정 시각이 이 나열을 보증할 수 있는지 가르는
+    // 기준이다([vouchedFolderModifiedAt]).
+    final listedAt = DateTime.now();
     final List<FileSystemEntity> entries;
     try {
       entries = await dir.list(followLinks: false).toList();
@@ -223,7 +345,7 @@ class DirectoryScanner implements WorkspaceScanner {
       // 뿐이다. 노드를 만들 재료(나열 결과)가 없어 결과에는 못 싣지만, 그대로 빠지면
       // 사라진 것으로 읽히므로 못 읽었다고 보고한다. 진짜 지워졌다면 다음 스캔에서
       // 부모 나열에 안 잡혀 정상 경로로 정리된다.
-      unreadableDirs.add(_relativePosix(workspaceRoot, dir.path));
+      context.unreadableDirs.add(rel);
       return;
     }
 
@@ -235,8 +357,6 @@ class DirectoryScanner implements WorkspaceScanner {
     final hidden = hiddenLookupFor(dir.path);
     final visible = entries.where((e) => !hidden.isHidden(e)).toList();
 
-    // 루트는 자기 자신을 노드로 만들지 않는다. 진행 표시에서는 빈 경로로 나타낸다.
-    final rel = isRoot ? '' : _relativePosix(workspaceRoot, dir.path);
     progress.folderScanned(rel, visible.length);
 
     if (!isRoot) {
@@ -245,7 +365,7 @@ class DirectoryScanner implements WorkspaceScanner {
       final hasNested = entries.any(
         (e) => e is Directory && p.basename(e.path) == filetaggerDirName,
       );
-      if (hasNested) nestedFiletaggerDirs.add(rel);
+      if (hasNested) context.nestedFiletaggerDirs.add(rel);
 
       final node = FileNode(
         path: rel,
@@ -253,6 +373,9 @@ class DirectoryScanner implements WorkspaceScanner {
         // 저장값은 명시적 override(null=상속). effective는 저장하지 않고
         // 스캔·표시 시 부모 체인으로 다시 계산한다.
         manageMode: storedOverride,
+        modifiedAt: stat == null
+            ? null
+            : vouchedFolderModifiedAt(stat.modified, listedAt),
         // 내용 해시가 없는 폴더의 이동 추적용 시그니처. 내부를 인덱싱하지
         // 않는 불투명 폴더라도 직속 자식 구성만은 담아 이동을 알아본다.
         childSignature: _signatureOf(visible),
@@ -263,8 +386,9 @@ class DirectoryScanner implements WorkspaceScanner {
         childImageNames: effectiveMode == FolderManageMode.opaque
             ? _imageNamesOf(visible)
             : const [],
+        hasNestedWorkspace: hasNested,
       );
-      nodes.add(node);
+      context.nodes.add(node);
       progress.nodeFound(node);
     }
     // 불투명 폴더는 내부를 인덱싱하지 않는다(자식 노드 미추가·미재귀).
@@ -281,32 +405,89 @@ class DirectoryScanner implements WorkspaceScanner {
         if (p.basename(entity.path) == filetaggerDirName) continue;
         subdirectories.add(entity);
       } else if (entity is File) {
-        indexFile(
+        context.indexFile(
           _PendingFile(entity, _relativePosix(workspaceRoot, entity.path)),
         );
       }
     }
 
-    for (final entity in subdirectories) {
-      if (isCancelled()) return;
+    // 하위 폴더의 stat은 **한꺼번에 띄워 둔다.** 폴더마다 수정 시각을 적고, 직속
+    // 구성이 그대로인 불투명 폴더는 그것만 보고 나열을 건너뛰므로, 불투명 폴더가
+    // 많은 곳에서는 사실상 이 stat들이 순회의 전부다. 하나씩 기다리면 디스크 왕복이
+    // 폴더 수만큼 쌓이는데, 겹쳐 띄우면 디스크가 요청을 모아 처리한다. 나열은 상속이
+    // 부모→자식 순서를 요구해 그대로 순차로 둔다.
+    final stats = await Future.wait([
+      for (final entity in subdirectories)
+        context.statPool.withResource(() => _statOf(entity)),
+    ]);
+
+    for (var i = 0; i < subdirectories.length; i++) {
+      if (context.isCancelled()) return;
+      final entity = subdirectories[i];
       final childRel = _relativePosix(workspaceRoot, entity.path);
-      final childOverride = priorIndex[childRel]?.manageMode;
+      final childOverride = context.priorIndex[childRel]?.manageMode;
       final childEffective = childOverride ?? inheritedChildMode(effectiveMode);
       await _walk(
+        context,
         dir: entity,
-        workspaceRoot: workspaceRoot,
         isRoot: false,
         effectiveMode: childEffective,
         storedOverride: childOverride,
-        nodes: nodes,
-        indexFile: indexFile,
-        nestedFiletaggerDirs: nestedFiletaggerDirs,
-        unreadableDirs: unreadableDirs,
-        priorIndex: priorIndex,
-        progress: progress,
-        isCancelled: isCancelled,
+        stat: stats[i],
       );
     }
+  }
+
+  /// 폴더의 stat. 그 사이 사라졌거나 못 읽으면 null — 수정 시각을 적지 않고 재사용도
+  /// 하지 않는다(나열이 이어서 실패를 제 방식대로 다룬다).
+  static Future<FileStat?> _statOf(Directory dir) async {
+    try {
+      final stat = await dir.stat();
+      return stat.type == FileSystemEntityType.notFound ? null : stat;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  /// 직속 구성이 지난 스캔 그대로인 불투명 폴더면, 다시 나열하지 않고 **저장된 관측을
+  /// 되살린** 노드를 돌려준다. 하나라도 보증할 수 없으면 null(나열한다).
+  ///
+  /// 근거는 폴더의 수정 시각이다 — 직속 항목이 생기거나 지워지거나 이름이 바뀌면
+  /// 바뀌고, 불투명 폴더의 관측(시그니처·파일 수·이미지 이름·중첩 여부)은 모두 직속
+  /// 이름에서만 나온다. 그 시각을 믿을 수 있는 파일 시스템에서만 쓴다
+  /// ([DirectoryTimestampTrust]).
+  ///
+  /// 알려진 빈틈: 직속 항목의 **숨김 속성만** 바꾸면 폴더 수정 시각이 그대로라, 다른
+  /// 변경이 생길 때까지 옛 관측이 남는다.
+  static FileNode? _reusedOpaqueFolder(
+    _WalkContext context,
+    String rel,
+    FileStat? stat,
+    FolderManageMode? storedOverride,
+  ) {
+    if (stat == null || !context.timestampTrust.trusts(rel)) return null;
+    final prior = context.priorIndex[rel];
+    if (prior == null || !prior.isDirectory || prior.isMissing) return null;
+    // 저장된 시각이 없으면 보증된 나열이 없다(처음 보는 폴더, 이 칸이 생기기 전의 행,
+    // 나열과 같은 순간에 바뀌어 비워 둔 폴더).
+    final priorModified = prior.modifiedAt;
+    if (priorModified == null) return null;
+    if (_epochSeconds(priorModified) != _epochSeconds(stat.modified)) {
+      return null;
+    }
+    // 지난번에 내부를 인덱싱하던 폴더의 행은 불투명 폴더의 관측과 모양이 다르다(직속
+    // 이미지 이름을 비워 둔다) — 방식이 불투명으로 바뀐 직후에는 한 번 나열한다.
+    if (context.foldersIndexedBefore.contains(rel)) return null;
+    return FileNode(
+      path: rel,
+      kind: NodeKind.directory,
+      manageMode: storedOverride,
+      modifiedAt: priorModified,
+      childSignature: prior.childSignature,
+      childFileCount: prior.childFileCount,
+      childImageNames: prior.childImageNames,
+      hasNestedWorkspace: prior.hasNestedWorkspace,
+    );
   }
 
   /// 파일 하나의 인덱싱을 [pool]에 맡겨 띄운다. 한꺼번에 다 띄우지 않도록 풀이

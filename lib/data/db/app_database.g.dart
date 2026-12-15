@@ -508,6 +508,20 @@ class $FileNodesTable extends FileNodes
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _hasNestedWorkspaceMeta =
+      const VerificationMeta('hasNestedWorkspace');
+  @override
+  late final GeneratedColumn<bool> hasNestedWorkspace = GeneratedColumn<bool>(
+    'has_nested_workspace',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("has_nested_workspace" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   static const VerificationMeta _lastSeenAtMeta = const VerificationMeta(
     'lastSeenAt',
   );
@@ -544,6 +558,7 @@ class $FileNodesTable extends FileNodes
     imageWidth,
     imageHeight,
     childImageNames,
+    hasNestedWorkspace,
     lastSeenAt,
     missingSince,
   ];
@@ -633,6 +648,15 @@ class $FileNodesTable extends FileNodes
         ),
       );
     }
+    if (data.containsKey('has_nested_workspace')) {
+      context.handle(
+        _hasNestedWorkspaceMeta,
+        hasNestedWorkspace.isAcceptableOrUnknown(
+          data['has_nested_workspace']!,
+          _hasNestedWorkspaceMeta,
+        ),
+      );
+    }
     if (data.containsKey('last_seen_at')) {
       context.handle(
         _lastSeenAtMeta,
@@ -718,6 +742,10 @@ class $FileNodesTable extends FileNodes
         DriftSqlType.string,
         data['${effectivePrefix}child_image_names'],
       ),
+      hasNestedWorkspace: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}has_nested_workspace'],
+      )!,
       lastSeenAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}last_seen_at'],
@@ -785,6 +813,11 @@ class FileNodeRow extends DataClass implements Insertable<FileNodeRow> {
   /// 한 문자열로 담아 이름에 어떤 글자가 들어와도 갈라지지 않게 한다.
   final String? childImageNames;
 
+  /// 폴더가 직속으로 자체 `.filetagger/`를 가졌는지(중첩 워크스페이스의 소유 폴더).
+  /// 다시 나열하지 않는 폴더의 병합 후보 관측을 되살리는 데 쓴다. "모름"이 없어
+  /// nullable로 두지 않는다 — 파일·키워드와 아직 나열하지 않은 폴더는 거짓이다.
+  final bool hasNestedWorkspace;
+
   /// 마지막 스캔에서 관측된 시각. 삭제 감지/정리에 쓰인다.
   final DateTime lastSeenAt;
 
@@ -805,6 +838,7 @@ class FileNodeRow extends DataClass implements Insertable<FileNodeRow> {
     this.imageWidth,
     this.imageHeight,
     this.childImageNames,
+    required this.hasNestedWorkspace,
     required this.lastSeenAt,
     this.missingSince,
   });
@@ -847,6 +881,7 @@ class FileNodeRow extends DataClass implements Insertable<FileNodeRow> {
     if (!nullToAbsent || childImageNames != null) {
       map['child_image_names'] = Variable<String>(childImageNames);
     }
+    map['has_nested_workspace'] = Variable<bool>(hasNestedWorkspace);
     map['last_seen_at'] = Variable<DateTime>(lastSeenAt);
     if (!nullToAbsent || missingSince != null) {
       map['missing_since'] = Variable<DateTime>(missingSince);
@@ -884,6 +919,7 @@ class FileNodeRow extends DataClass implements Insertable<FileNodeRow> {
       childImageNames: childImageNames == null && nullToAbsent
           ? const Value.absent()
           : Value(childImageNames),
+      hasNestedWorkspace: Value(hasNestedWorkspace),
       lastSeenAt: Value(lastSeenAt),
       missingSince: missingSince == null && nullToAbsent
           ? const Value.absent()
@@ -915,6 +951,7 @@ class FileNodeRow extends DataClass implements Insertable<FileNodeRow> {
       imageWidth: serializer.fromJson<int?>(json['imageWidth']),
       imageHeight: serializer.fromJson<int?>(json['imageHeight']),
       childImageNames: serializer.fromJson<String?>(json['childImageNames']),
+      hasNestedWorkspace: serializer.fromJson<bool>(json['hasNestedWorkspace']),
       lastSeenAt: serializer.fromJson<DateTime>(json['lastSeenAt']),
       missingSince: serializer.fromJson<DateTime?>(json['missingSince']),
     );
@@ -939,6 +976,7 @@ class FileNodeRow extends DataClass implements Insertable<FileNodeRow> {
       'imageWidth': serializer.toJson<int?>(imageWidth),
       'imageHeight': serializer.toJson<int?>(imageHeight),
       'childImageNames': serializer.toJson<String?>(childImageNames),
+      'hasNestedWorkspace': serializer.toJson<bool>(hasNestedWorkspace),
       'lastSeenAt': serializer.toJson<DateTime>(lastSeenAt),
       'missingSince': serializer.toJson<DateTime?>(missingSince),
     };
@@ -957,6 +995,7 @@ class FileNodeRow extends DataClass implements Insertable<FileNodeRow> {
     Value<int?> imageWidth = const Value.absent(),
     Value<int?> imageHeight = const Value.absent(),
     Value<String?> childImageNames = const Value.absent(),
+    bool? hasNestedWorkspace,
     DateTime? lastSeenAt,
     Value<DateTime?> missingSince = const Value.absent(),
   }) => FileNodeRow(
@@ -980,6 +1019,7 @@ class FileNodeRow extends DataClass implements Insertable<FileNodeRow> {
     childImageNames: childImageNames.present
         ? childImageNames.value
         : this.childImageNames,
+    hasNestedWorkspace: hasNestedWorkspace ?? this.hasNestedWorkspace,
     lastSeenAt: lastSeenAt ?? this.lastSeenAt,
     missingSince: missingSince.present ? missingSince.value : this.missingSince,
   );
@@ -1013,6 +1053,9 @@ class FileNodeRow extends DataClass implements Insertable<FileNodeRow> {
       childImageNames: data.childImageNames.present
           ? data.childImageNames.value
           : this.childImageNames,
+      hasNestedWorkspace: data.hasNestedWorkspace.present
+          ? data.hasNestedWorkspace.value
+          : this.hasNestedWorkspace,
       lastSeenAt: data.lastSeenAt.present
           ? data.lastSeenAt.value
           : this.lastSeenAt,
@@ -1037,6 +1080,7 @@ class FileNodeRow extends DataClass implements Insertable<FileNodeRow> {
           ..write('imageWidth: $imageWidth, ')
           ..write('imageHeight: $imageHeight, ')
           ..write('childImageNames: $childImageNames, ')
+          ..write('hasNestedWorkspace: $hasNestedWorkspace, ')
           ..write('lastSeenAt: $lastSeenAt, ')
           ..write('missingSince: $missingSince')
           ..write(')'))
@@ -1057,6 +1101,7 @@ class FileNodeRow extends DataClass implements Insertable<FileNodeRow> {
     imageWidth,
     imageHeight,
     childImageNames,
+    hasNestedWorkspace,
     lastSeenAt,
     missingSince,
   );
@@ -1076,6 +1121,7 @@ class FileNodeRow extends DataClass implements Insertable<FileNodeRow> {
           other.imageWidth == this.imageWidth &&
           other.imageHeight == this.imageHeight &&
           other.childImageNames == this.childImageNames &&
+          other.hasNestedWorkspace == this.hasNestedWorkspace &&
           other.lastSeenAt == this.lastSeenAt &&
           other.missingSince == this.missingSince);
 }
@@ -1093,6 +1139,7 @@ class FileNodesCompanion extends UpdateCompanion<FileNodeRow> {
   final Value<int?> imageWidth;
   final Value<int?> imageHeight;
   final Value<String?> childImageNames;
+  final Value<bool> hasNestedWorkspace;
   final Value<DateTime> lastSeenAt;
   final Value<DateTime?> missingSince;
   const FileNodesCompanion({
@@ -1108,6 +1155,7 @@ class FileNodesCompanion extends UpdateCompanion<FileNodeRow> {
     this.imageWidth = const Value.absent(),
     this.imageHeight = const Value.absent(),
     this.childImageNames = const Value.absent(),
+    this.hasNestedWorkspace = const Value.absent(),
     this.lastSeenAt = const Value.absent(),
     this.missingSince = const Value.absent(),
   });
@@ -1124,6 +1172,7 @@ class FileNodesCompanion extends UpdateCompanion<FileNodeRow> {
     this.imageWidth = const Value.absent(),
     this.imageHeight = const Value.absent(),
     this.childImageNames = const Value.absent(),
+    this.hasNestedWorkspace = const Value.absent(),
     required DateTime lastSeenAt,
     this.missingSince = const Value.absent(),
   }) : path = Value(path),
@@ -1142,6 +1191,7 @@ class FileNodesCompanion extends UpdateCompanion<FileNodeRow> {
     Expression<int>? imageWidth,
     Expression<int>? imageHeight,
     Expression<String>? childImageNames,
+    Expression<bool>? hasNestedWorkspace,
     Expression<DateTime>? lastSeenAt,
     Expression<DateTime>? missingSince,
   }) {
@@ -1158,6 +1208,8 @@ class FileNodesCompanion extends UpdateCompanion<FileNodeRow> {
       if (imageWidth != null) 'image_width': imageWidth,
       if (imageHeight != null) 'image_height': imageHeight,
       if (childImageNames != null) 'child_image_names': childImageNames,
+      if (hasNestedWorkspace != null)
+        'has_nested_workspace': hasNestedWorkspace,
       if (lastSeenAt != null) 'last_seen_at': lastSeenAt,
       if (missingSince != null) 'missing_since': missingSince,
     });
@@ -1176,6 +1228,7 @@ class FileNodesCompanion extends UpdateCompanion<FileNodeRow> {
     Value<int?>? imageWidth,
     Value<int?>? imageHeight,
     Value<String?>? childImageNames,
+    Value<bool>? hasNestedWorkspace,
     Value<DateTime>? lastSeenAt,
     Value<DateTime?>? missingSince,
   }) {
@@ -1192,6 +1245,7 @@ class FileNodesCompanion extends UpdateCompanion<FileNodeRow> {
       imageWidth: imageWidth ?? this.imageWidth,
       imageHeight: imageHeight ?? this.imageHeight,
       childImageNames: childImageNames ?? this.childImageNames,
+      hasNestedWorkspace: hasNestedWorkspace ?? this.hasNestedWorkspace,
       lastSeenAt: lastSeenAt ?? this.lastSeenAt,
       missingSince: missingSince ?? this.missingSince,
     );
@@ -1240,6 +1294,9 @@ class FileNodesCompanion extends UpdateCompanion<FileNodeRow> {
     if (childImageNames.present) {
       map['child_image_names'] = Variable<String>(childImageNames.value);
     }
+    if (hasNestedWorkspace.present) {
+      map['has_nested_workspace'] = Variable<bool>(hasNestedWorkspace.value);
+    }
     if (lastSeenAt.present) {
       map['last_seen_at'] = Variable<DateTime>(lastSeenAt.value);
     }
@@ -1264,6 +1321,7 @@ class FileNodesCompanion extends UpdateCompanion<FileNodeRow> {
           ..write('imageWidth: $imageWidth, ')
           ..write('imageHeight: $imageHeight, ')
           ..write('childImageNames: $childImageNames, ')
+          ..write('hasNestedWorkspace: $hasNestedWorkspace, ')
           ..write('lastSeenAt: $lastSeenAt, ')
           ..write('missingSince: $missingSince')
           ..write(')'))
@@ -2279,6 +2337,7 @@ typedef $$FileNodesTableCreateCompanionBuilder =
       Value<int?> imageWidth,
       Value<int?> imageHeight,
       Value<String?> childImageNames,
+      Value<bool> hasNestedWorkspace,
       required DateTime lastSeenAt,
       Value<DateTime?> missingSince,
     });
@@ -2296,6 +2355,7 @@ typedef $$FileNodesTableUpdateCompanionBuilder =
       Value<int?> imageWidth,
       Value<int?> imageHeight,
       Value<String?> childImageNames,
+      Value<bool> hasNestedWorkspace,
       Value<DateTime> lastSeenAt,
       Value<DateTime?> missingSince,
     });
@@ -2391,6 +2451,11 @@ class $$FileNodesTableFilterComposer
 
   ColumnFilters<String> get childImageNames => $composableBuilder(
     column: $table.childImageNames,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get hasNestedWorkspace => $composableBuilder(
+    column: $table.hasNestedWorkspace,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2499,6 +2564,11 @@ class $$FileNodesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get hasNestedWorkspace => $composableBuilder(
+    column: $table.hasNestedWorkspace,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get lastSeenAt => $composableBuilder(
     column: $table.lastSeenAt,
     builder: (column) => ColumnOrderings(column),
@@ -2569,6 +2639,11 @@ class $$FileNodesTableAnnotationComposer
 
   GeneratedColumn<String> get childImageNames => $composableBuilder(
     column: $table.childImageNames,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get hasNestedWorkspace => $composableBuilder(
+    column: $table.hasNestedWorkspace,
     builder: (column) => column,
   );
 
@@ -2648,6 +2723,7 @@ class $$FileNodesTableTableManager
                 Value<int?> imageWidth = const Value.absent(),
                 Value<int?> imageHeight = const Value.absent(),
                 Value<String?> childImageNames = const Value.absent(),
+                Value<bool> hasNestedWorkspace = const Value.absent(),
                 Value<DateTime> lastSeenAt = const Value.absent(),
                 Value<DateTime?> missingSince = const Value.absent(),
               }) => FileNodesCompanion(
@@ -2663,6 +2739,7 @@ class $$FileNodesTableTableManager
                 imageWidth: imageWidth,
                 imageHeight: imageHeight,
                 childImageNames: childImageNames,
+                hasNestedWorkspace: hasNestedWorkspace,
                 lastSeenAt: lastSeenAt,
                 missingSince: missingSince,
               ),
@@ -2680,6 +2757,7 @@ class $$FileNodesTableTableManager
                 Value<int?> imageWidth = const Value.absent(),
                 Value<int?> imageHeight = const Value.absent(),
                 Value<String?> childImageNames = const Value.absent(),
+                Value<bool> hasNestedWorkspace = const Value.absent(),
                 required DateTime lastSeenAt,
                 Value<DateTime?> missingSince = const Value.absent(),
               }) => FileNodesCompanion.insert(
@@ -2695,6 +2773,7 @@ class $$FileNodesTableTableManager
                 imageWidth: imageWidth,
                 imageHeight: imageHeight,
                 childImageNames: childImageNames,
+                hasNestedWorkspace: hasNestedWorkspace,
                 lastSeenAt: lastSeenAt,
                 missingSince: missingSince,
               ),

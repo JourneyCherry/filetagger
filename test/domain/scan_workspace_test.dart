@@ -55,6 +55,113 @@ void main() {
       // 최종 반영은 그대로 돌아 정합을 맞춘다.
       expect(nodes.calls, contains('final:1'));
     });
+
+    test('직전 인덱스와 똑같이 관측된 노드는 미리 반영하지 않는다', () async {
+      nodes.index['a.txt'] = file('a.txt');
+      final scanner = _FakeScanner(
+        batches: [
+          [file('a.txt'), file('b.txt')],
+          [file('a.txt')],
+        ],
+        result: [file('a.txt'), file('b.txt')],
+      );
+
+      await usecase(scanner)('/root');
+
+      // 다시 써도 보이는 것이 같으니 목록만 다시 계산하게 할 뿐이다. 관측 도장은 최종
+      // 반영이 모든 관측 노드를 덮어쓰며 찍으므로 최종 반영에는 그대로 다 실린다.
+      expect(nodes.calls, ['partial:b.txt', 'final:2']);
+    });
+
+    test('연결 끊김으로 보존 중이던 노드가 다시 보이면 미리 반영한다', () async {
+      nodes.index['a.txt'] = FileNode(
+        path: 'a.txt',
+        kind: NodeKind.file,
+        missingSince: DateTime(2024),
+      );
+      final scanner = _FakeScanner(
+        batches: [
+          [file('a.txt')],
+        ],
+        result: [file('a.txt')],
+      );
+
+      await usecase(scanner)('/root');
+
+      expect(nodes.calls, ['partial:a.txt', 'final:1']);
+    });
+  });
+
+  group('같은 관측인지', () {
+    final at = DateTime(2024, 3, 7, 12);
+    FileNode folder({
+      DateTime? modifiedAt,
+      List<String> childImageNames = const ['a.png'],
+      bool hasNestedWorkspace = false,
+      int? childFileCount = 1,
+    }) => FileNode(
+      path: 'box',
+      kind: NodeKind.directory,
+      modifiedAt: modifiedAt ?? at,
+      childSignature: 'sig',
+      childFileCount: childFileCount,
+      childImageNames: childImageNames,
+      hasNestedWorkspace: hasNestedWorkspace,
+    );
+
+    test('저장되는 내용이 모두 같으면 같다', () {
+      expect(isSameObservation(folder(), folder()), isTrue);
+    });
+
+    test('수정 시각은 저장 정밀도(초)로 견준다', () {
+      final sameSecond = at.add(const Duration(milliseconds: 500));
+      expect(
+        isSameObservation(folder(), folder(modifiedAt: sameSecond)),
+        isTrue,
+      );
+      final nextSecond = at.add(const Duration(seconds: 1));
+      expect(
+        isSameObservation(folder(), folder(modifiedAt: nextSecond)),
+        isFalse,
+      );
+    });
+
+    test('수정 시각이 한쪽에만 있으면 다르다', () {
+      const withoutTime = FileNode(path: 'box', kind: NodeKind.directory);
+      expect(
+        isSameObservation(
+          withoutTime,
+          FileNode(path: 'box', kind: NodeKind.directory, modifiedAt: at),
+        ),
+        isFalse,
+      );
+    });
+
+    test('폴더 관측(파일 수·이미지 이름·중첩 여부)이 하나라도 다르면 다르다', () {
+      expect(isSameObservation(folder(), folder(childFileCount: 2)), isFalse);
+      expect(
+        isSameObservation(folder(), folder(childImageNames: const ['b.png'])),
+        isFalse,
+      );
+      expect(
+        isSameObservation(folder(), folder(hasNestedWorkspace: true)),
+        isFalse,
+      );
+    });
+
+    test('직전 인덱스에 없거나 연결 끊김이면 같지 않다', () {
+      expect(isSameObservation(null, folder()), isFalse);
+      final missing = FileNode(
+        path: 'box',
+        kind: NodeKind.directory,
+        modifiedAt: at,
+        childSignature: 'sig',
+        childFileCount: 1,
+        childImageNames: const ['a.png'],
+        missingSince: at,
+      );
+      expect(isSameObservation(missing, folder()), isFalse);
+    });
   });
 
   group('취소', () {

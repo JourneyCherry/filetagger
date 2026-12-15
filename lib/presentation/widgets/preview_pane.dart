@@ -152,7 +152,7 @@ class PreviewPane extends ConsumerWidget {
                 for (final a in tags)
                   AssignedTagChip(
                     tag: a,
-                    onPressed: isEditableAssignment(a)
+                    onPressed: isEditableAssignment(a, node: target)
                         ? () => onEditAssignment(a)
                         : null,
                     // 시스템 태그는 제거할 수 없어 x 버튼을 달지 않는다.

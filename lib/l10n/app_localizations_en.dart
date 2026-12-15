@@ -427,7 +427,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get helpSystemTagModifiedTime =>
-      'The last modification time recorded by the file system. It sorts and compares chronologically.';
+      'The last modification time recorded by the file system. It sorts and compares chronologically. For a folder it is when an item directly inside was added, removed or renamed; editing a file inside, or changes deeper in its subfolders, do not move it. A folder that changed at the very moment it was scanned may have no value until the next scan.';
 
   @override
   String get helpSystemTagExtension =>

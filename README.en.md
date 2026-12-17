@@ -139,6 +139,7 @@ themselves** (keywords and disconnected nodes).
 | `node add <keyword name>` | Creates a keyword. If one by that name is already there, leaves it and prints its id |
 | `node modify <node id> <new name>` | Renames a keyword |
 | `node delete <node id>...` | Deletes keywords or **disconnected nodes** |
+| `init` | Turns a folder that is not managed yet into a managed folder. Fails if it already is one. With `--scan` it walks the folder right away to fill the index (otherwise `scan` fills it) |
 | `scan` | Walks the managed folder and brings the index up to date |
 | `import <file>` | Reads an exported command file and applies it as written |
 | `image <image file>` | Registers an outside image in the cache and prints its cache key |
@@ -453,8 +454,8 @@ external tool or an AI to take the result and act on it.
 | --- | --- |
 | `0` | Done |
 | `64` | The command was used wrongly |
-| `65` | The command was rejected (no such tag, a value type mismatch, and so on — the reason comes with it) |
-| `66` | Not a managed folder |
+| `65` | The command was rejected (no such tag, a value type mismatch, an `init` target that is already a managed folder, and so on — the reason comes with it) |
+| `66` | Not a managed folder (for `init`: no folder there to make one of) |
 | `74` | A file could not be read or written |
 | `75` | **Not yet** — the index does not know a command file's target. `scan` has to run first |
 
@@ -465,6 +466,9 @@ same spot again.
 #### Examples
 
 ```bash
+# Make the folder a managed folder and fill its index right away
+filetagger_cli -C ~/pictures init --scan
+
 # Set the tags up (leaves them alone if they are already there). The id ends each line
 filetagger_cli -C ~/pictures tag add source text
 filetagger_cli -C ~/pictures tag add artist link

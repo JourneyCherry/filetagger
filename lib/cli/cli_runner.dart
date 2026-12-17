@@ -9,7 +9,8 @@
 /// **노드와 태그는 id로 지목한다**(태그는 `--name`으로도). 경로·이름으로 지목하는 것은
 /// 다른 워크스페이스로 건너가야 하는 명령 파일(`import`)뿐이다.
 ///
-/// 나머지는 홀로 서는 동사·명사들이다 — `scan`(전체 스캔이 도는 **유일한** 자리),
+/// 나머지는 홀로 서는 동사·명사들이다 — `init`(관리 폴더가 생기는 **유일한** 자리),
+/// `scan`(전체 스캔만 하는 명령),
 /// `prune`(가리키는 곳이 없어진 참조 걷어내기), `import`(명령 파일 먹기),
 /// `image`(바깥 이미지를 캐시 키로), `status`(요약),
 /// `systemtags`(파생 태그의 카탈로그), `config`(콘솔 자신의 설정). 뒤의 둘은 관리
@@ -31,6 +32,7 @@ import 'config_command.dart';
 import 'console_locale.dart';
 import 'image_command.dart';
 import 'import_command.dart';
+import 'init_command.dart';
 import 'list_commands.dart';
 import 'node_commands.dart';
 import 'prune_command.dart';
@@ -47,6 +49,7 @@ CommandRunner<int> buildCliRunner([ConsoleStrings? strings]) {
     ..addCommand(TagCommand(s))
     ..addCommand(ListCommand(s))
     ..addCommand(NodeCommand(s))
+    ..addCommand(InitCommand(s))
     ..addCommand(ScanCommand(s))
     ..addCommand(PruneCommand(s))
     ..addCommand(ImportCommand(s))

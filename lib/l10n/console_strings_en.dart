@@ -151,7 +151,8 @@ class ConsoleStringsEn extends ConsoleStrings {
       '--$option must be an integer 1 or greater: $raw';
 
   @override
-  String notWorkspace(String path) => 'Not a managed folder: $path';
+  String notWorkspace(String path) =>
+      'Not a managed folder (init makes one): $path';
 
   @override
   String get markApplied => 'applied';
@@ -356,6 +357,22 @@ class ConsoleStringsEn extends ConsoleStrings {
       'A node on disk cannot be deleted (keywords and disconnected nodes only): $raw';
   @override
   String get labelBrokenLinks => 'links broken';
+
+  @override
+  String get initDescription =>
+      'Turn a folder that is not managed yet into a managed folder. --scan, or a later scan, fills the index.';
+  @override
+  String get optInitScanHelp =>
+      'Walk it once right after making it, filling the index.';
+  @override
+  String workspaceCreated(String path) => 'Made a managed folder: $path';
+  @override
+  String alreadyWorkspace(String path) => 'Already a managed folder: $path';
+  @override
+  String folderMissing(String path) => 'No such folder: $path';
+  @override
+  String workspaceCreateFailed(String path) =>
+      'Could not make the managed folder: $path';
 
   @override
   String get scanDescription =>

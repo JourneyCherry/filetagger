@@ -277,6 +277,15 @@ abstract class ConsoleStrings {
   /// 지운 노드를 가리키던 링크 수의 이름표. 그 링크들은 미해결로 남는다.
   String get labelBrokenLinks;
 
+  // ── `init` ──
+
+  String get initDescription;
+  String get optInitScanHelp;
+  String workspaceCreated(String path);
+  String alreadyWorkspace(String path);
+  String folderMissing(String path);
+  String workspaceCreateFailed(String path);
+
   // ── `scan` ──
 
   String get scanDescription;

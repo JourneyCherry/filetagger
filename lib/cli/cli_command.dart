@@ -69,19 +69,23 @@ abstract class CliCommand extends Command<int> with CliOutput {
     return id;
   }
 
-  /// 손댈 관리 폴더의 절대 경로. 관리 폴더가 아니면 null이고 사유는 이미 냈다.
+  /// 이 실행이 가리킨 자리의 절대 경로. 관리 폴더인지는 보지 않는다.
   ///
   /// **어느 폴더인지를 옵션만 정하지 않는다** — 옵션이 없으면 설정에 적어 둔 폴더를,
   /// 그것도 없으면 부른 자리를 본다([resolveConsoleWorkspace]).
+  String get workspacePath => resolveConsoleWorkspace(
+    option: argResults![optWorkspace] as String?,
+    store: settingsStore,
+  ).path;
+
+  /// 손댈 관리 폴더의 절대 경로. 관리 폴더가 아니면 null이고 사유는 이미 냈다.
   ///
   /// **연결을 여는 것만으로 `.filetagger/`가 생기므로** 열기 전에 먼저 확인한다 —
-  /// 오타 난 경로에 빈 관리 폴더를 만들어 두고 끝나면 안 된다.
+  /// 오타 난 경로에 빈 관리 폴더를 만들어 두고 끝나면 안 된다. 관리 폴더를 만드는
+  /// 것은 그 일만 하는 `init`의 몫이다.
   String? resolveRoot() {
-    final root = resolveConsoleWorkspace(
-      option: argResults![optWorkspace] as String?,
-      store: settingsStore,
-    ).path;
-    if (!File(databaseFilePath(root)).existsSync()) {
+    final root = workspacePath;
+    if (!isWorkspace(root)) {
       fail(
         exitNoWorkspace,
         ConsoleFailure.notWorkspace,
@@ -364,6 +368,12 @@ void addAutoScanOption(
     help: help ?? strings.optAutoScanHelp,
   );
 }
+
+/// [root]가 관리 폴더인지 — 태그 DB가 있는지로 가린다.
+///
+/// 기준을 한 자리에 두어, 관리 폴더를 만드는 `init`과 관리 폴더를 여는 나머지 명령이
+/// 서로 다른 것을 관리 폴더로 보지 않게 한다.
+bool isWorkspace(String root) => File(databaseFilePath(root)).existsSync();
 
 /// 실행 파일의 이름. 사용법 문구가 이 이름으로 시작한다.
 const String executableName = 'filetagger_cli';

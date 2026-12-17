@@ -54,6 +54,7 @@ void main() {
       containsAll(<String>[
         'tag',
         'list',
+        'init',
         'scan',
         'import',
         'image',

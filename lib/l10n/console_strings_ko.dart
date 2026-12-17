@@ -140,7 +140,7 @@ class ConsoleStringsKo extends ConsoleStrings {
       '--$option은 1 이상의 정수여야 합니다: $raw';
 
   @override
-  String notWorkspace(String path) => '관리 폴더가 아닙니다: $path';
+  String notWorkspace(String path) => '관리 폴더가 아닙니다(init으로 만들 수 있습니다): $path';
 
   @override
   String get markApplied => '적용';
@@ -326,6 +326,20 @@ class ConsoleStringsKo extends ConsoleStrings {
       '디스크에 있는 노드는 지울 수 없습니다(키워드·연결 끊긴 노드만): $raw';
   @override
   String get labelBrokenLinks => '끊긴 링크';
+
+  @override
+  String get initDescription =>
+      '관리 폴더가 아닌 폴더를 관리 폴더로 만든다. 인덱스는 --scan을 주거나 뒤에 scan을 돌려 채운다.';
+  @override
+  String get optInitScanHelp => '만든 뒤 곧바로 한 번 훑어 인덱스를 채운다.';
+  @override
+  String workspaceCreated(String path) => '관리 폴더로 만들었습니다: $path';
+  @override
+  String alreadyWorkspace(String path) => '이미 관리 폴더입니다: $path';
+  @override
+  String folderMissing(String path) => '폴더가 없습니다: $path';
+  @override
+  String workspaceCreateFailed(String path) => '관리 폴더를 만들지 못했습니다: $path';
 
   @override
   String get scanDescription => '관리 폴더를 훑어 인덱스를 맞춘다.';

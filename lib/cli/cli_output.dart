@@ -29,7 +29,8 @@ const int exitUsage = 64;
 /// 거부됐다. 기다려도 달라지지 않는다.
 const int exitRejected = 65;
 
-/// 관리 폴더가 아니다.
+/// 관리 폴더가 아니다. 관리 폴더를 만드는 `init`에서는 삼을 폴더가 없다는 뜻이다 —
+/// 어느 쪽이든 가리킨 자리에 상대할 것이 없다.
 const int exitNoWorkspace = 66;
 
 /// 파일을 읽고 쓰지 못했다.
@@ -76,6 +77,15 @@ enum ConsoleFailure {
 
   /// 관리 폴더를 읽지 못했다.
   workspaceUnreadable,
+
+  /// 관리 폴더로 만들려는 자리가 이미 관리 폴더다.
+  alreadyWorkspace,
+
+  /// 관리 폴더로 삼을 폴더가 없다.
+  folderMissing,
+
+  /// 관리 폴더를 만들지 못했다.
+  workspaceCreateFailed,
 
   /// 파일을 읽지 못했다.
   fileUnreadable,

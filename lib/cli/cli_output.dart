@@ -117,6 +117,15 @@ enum ConsoleFailure {
   /// 디스크에 있는 노드를 지우려 했다. 지울 수 있는 것은 키워드와 연결 끊긴 노드뿐이다.
   nodeConnected,
 
+  /// 재연결할 노드가 연결 끊긴 노드가 아니다.
+  notDisconnected,
+
+  /// 재연결 대상이 디스크에 있는 파일·폴더가 아니다(키워드·연결 끊긴 노드).
+  targetNotOnDisk,
+
+  /// 재연결 대상에 이미 태그가 붙어 있다.
+  targetTagged,
+
   /// 키워드 이름 규칙에 어긋난다. [subject]가 어긋난 갈래를 싣는다.
   keywordNameInvalid,
 

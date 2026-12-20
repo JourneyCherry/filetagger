@@ -59,6 +59,8 @@ abstract class ConsoleStrings {
   String get tokenTagName;
   String get tokenKeywordName;
   String get tokenNewName;
+  String get tokenDisconnectedNodeId;
+  String get tokenTargetNodeId;
   String get tokenChanges;
   String get tokenValue;
   String get tokenValueType;
@@ -263,10 +265,12 @@ abstract class ConsoleStrings {
   String get nodeAddDescription;
   String get nodeModifyDescription;
   String get nodeDeleteDescription;
+  String get nodeReconnectDescription;
 
   String get needKeywordName;
   String get needNodeAndName;
   String get needNodeIds;
+  String get needDisconnectedAndTarget;
 
   /// 키워드 이름 규칙에 어긋났다. [rule]은 어긋난 갈래의 이름이다.
   String keywordNameInvalid(String raw, String rule);
@@ -276,6 +280,23 @@ abstract class ConsoleStrings {
 
   /// 지운 노드를 가리키던 링크 수의 이름표. 그 링크들은 미해결로 남는다.
   String get labelBrokenLinks;
+
+  /// 재연결할 노드가 연결 끊긴 노드가 아니다.
+  String notDisconnected(String raw);
+
+  /// 재연결 대상이 디스크에 있는 파일·폴더가 아니다(키워드·연결 끊긴 노드).
+  String targetNotOnDisk(String raw);
+
+  /// 재연결 대상에 이미 태그가 붙어 있다.
+  String targetTagged(String raw);
+
+  String get verbReconnected;
+
+  /// 재연결로 대상에 옮겨 붙은 부여 수의 이름표.
+  String get labelMovedAssignments;
+
+  /// 재연결로 대상을 가리키게 된 링크 수의 이름표.
+  String get labelFollowedLinks;
 
   // ── `init` ──
 

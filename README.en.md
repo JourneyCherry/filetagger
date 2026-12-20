@@ -139,6 +139,7 @@ themselves** (keywords and disconnected nodes).
 | `node add <keyword name>` | Creates a keyword. If one by that name is already there, leaves it and prints its id |
 | `node modify <node id> <new name>` | Renames a keyword |
 | `node delete <node id>...` | Deletes keywords or **disconnected nodes** |
+| `node reconnect <disconnected node id> <target node id>` | Moves a disconnected node's tags, and the links pointing at it, onto another node on disk (the app's "find the original") |
 | `init` | Turns a folder that is not managed yet into a managed folder. Fails if it already is one. With `--scan` it walks the folder right away to fill the index (otherwise `scan` fills it) |
 | `scan` | Walks the managed folder and brings the index up to date |
 | `import <file>` | Reads an exported command file and applies it as written |
@@ -180,7 +181,8 @@ untagged like any other node — only the link to disk is broken; the id is aliv
 `--filter` picks them too. Whether a node is disconnected shows as the system tag
 **`Disconnected`** — it appears among the system tag rows of `list show <node id>`, and
 a condition can gather them (`list show --filter '\-12'` — conditions name tags by id too, see the conditions section).
-To clean them up, `node delete` them.
+To clean them up, `node delete` them; if you know where one went, `node reconnect`
+it.
 
 Only **command files** (`import`) name things by path and name — the format has to
 travel to another managed folder, so it cannot carry ids that mean something only in
@@ -210,6 +212,24 @@ carried in the meantime would be lost.
 - **Links from other nodes to a deleted node stay, as unresolved links.** The result
   line reports how many.
 - Several ids can be given, and **if any one is refused, nothing is deleted.**
+
+#### Reconnecting disconnected nodes (`node reconnect`)
+
+`scan` finds a moved file by its size, content, and modification time and reconnects it
+by itself, but when the content changed or there are several candidates it cannot pair
+them and leaves a **disconnected node**. If you know what went where, connect it
+yourself with `node reconnect`.
+
+- The disconnected node's tags move to the target, and **links from other nodes that
+  pointed at it now point at the target.** The disconnected node goes away. The result
+  line reports how many assignments moved and how many links followed.
+- **The console does not touch files** — the file must already have been moved; only
+  the index changes.
+- The target must be a **file or folder on disk with no tags**. Its kind is not checked
+  (a file may be connected to a folder). Keywords, disconnected nodes, and nodes that
+  already have tags are refused.
+- Both nodes need an id, so if the new location is not in the index yet, run `scan`
+  first.
 
 #### Options
 
@@ -494,6 +514,10 @@ filetagger_cli -C ~/pictures list show 12 --export
 # Rename a keyword, and delete one no longer needed
 filetagger_cli -C ~/pictures node modify 40 johnny
 filetagger_cli -C ~/pictures node delete 40
+
+# After another tool moved and edited a file, scan, then reconnect disconnected node 12 to node 57 at its new place
+filetagger_cli -C ~/pictures scan
+filetagger_cli -C ~/pictures node reconnect 12 57
 
 # Check the system tag names available to conditions (no folder needed)
 filetagger_cli systemtags

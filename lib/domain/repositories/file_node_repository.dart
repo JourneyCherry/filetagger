@@ -59,7 +59,10 @@ abstract interface class FileNodeRepository {
 
   /// 연결 끊긴(보존된) 노드 [missingNodeId]의 태그를 실제 존재하는 노드
   /// [targetNodeId]로 옮기고, 보존 노드를 정리한다. 사용자가 원본 파일을 직접
-  /// 골라 수동 재연결할 때 쓰인다.
+  /// 골라 수동 재연결할 때 쓰인다(화면의 '원본 파일 찾기', 콘솔의 `node reconnect`).
+  ///
+  /// 다른 노드가 [missingNodeId]를 가리키던 **링크도 [targetNodeId]로 따라간다** —
+  /// 재연결은 같은 대상이 자리만 옮겼다는 판정이다. 스캔의 이동 재연결도 같다.
   Future<void> reconnectNode({
     required int missingNodeId,
     required int targetNodeId,

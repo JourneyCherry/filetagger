@@ -1,4 +1,4 @@
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' show BooleanExpressionOperators, Value;
 import 'package:drift/native.dart';
 import 'package:filetagger/data/db/app_database.dart';
 import 'package:filetagger/data/repositories/drift_file_node_repository.dart';
@@ -136,5 +136,138 @@ void main() {
     expect(box.childFileCount, 3);
     expect(box.childImageNames, ['a.png', 'b.png']);
     expect(box.hasNestedWorkspace, isTrue);
+  });
+
+  group('재연결하면 가리키던 링크도 따라간다', () {
+    final longAgo = DateTime(2000);
+
+    Future<int> defineTag(
+      String name,
+      TagValueType type, {
+      bool allowMultiple = false,
+    }) async =>
+        (await db
+                .into(db.tagDefinitions)
+                .insertReturning(
+                  TagDefinitionsCompanion.insert(
+                    name: name,
+                    valueType: type,
+                    allowMultiple: Value(allowMultiple),
+                  ),
+                ))
+            .id;
+
+    Future<void> assign(
+      int nodeId,
+      int tagId,
+      String value, {
+      bool unresolved = false,
+    }) => db
+        .into(db.tagAssignments)
+        .insert(
+          TagAssignmentsCompanion.insert(
+            fileNodeId: nodeId,
+            tagDefinitionId: tagId,
+            value: Value(value),
+            valueUnresolved: Value(unresolved),
+          ),
+        );
+
+    /// [nodeId]에 붙은 [tagId]의 값들(미해결 여부와 함께).
+    Future<List<(String?, bool)>> valuesOf(int nodeId, int tagId) async => [
+      for (final a
+          in await (db.select(db.tagAssignments)..where(
+                (t) =>
+                    t.fileNodeId.equals(nodeId) &
+                    t.tagDefinitionId.equals(tagId),
+              ))
+              .get())
+        (a.value, a.valueUnresolved),
+    ];
+
+    test('원본 찾기: 자기 태그와 함께, 남이 가리키던 링크도 새 노드로 옮긴다', () async {
+      final missing = await insertFile('old.png', lastSeenAt: longAgo);
+      await (db.update(db.fileNodes)..where((t) => t.id.equals(missing))).write(
+        FileNodesCompanion(missingSince: Value(longAgo)),
+      );
+      final target = await insertFile('new.png', lastSeenAt: longAgo);
+      final referrer = await insertFile('cover.txt', lastSeenAt: longAgo);
+      final stranger = await insertFile('note.txt', lastSeenAt: longAgo);
+
+      final rating = await defineTag('평점', TagValueType.number);
+      final cover = await defineTag('표지', TagValueType.link);
+      await assign(missing, rating, '5');
+      await assign(referrer, cover, '$missing');
+      // 미해결 링크는 노드 id가 아니라 바깥 원문이다 — 글자가 같아도 이 노드가 아니다.
+      await assign(stranger, cover, '$missing', unresolved: true);
+
+      await nodes.reconnectNode(missingNodeId: missing, targetNodeId: target);
+
+      expect(await valuesOf(target, rating), [('5', false)]);
+      expect(await valuesOf(referrer, cover), [('$target', false)]);
+      expect(await valuesOf(stranger, cover), [('$missing', true)]);
+      expect(await rowOf('old.png'), isNull);
+    });
+
+    test('옛 자리와 새 자리를 함께 가리키던 다중값 링크는 하나로 접힌다', () async {
+      final missing = await insertFile('old.png', lastSeenAt: longAgo);
+      final target = await insertFile('new.png', lastSeenAt: longAgo);
+      final referrer = await insertFile('list.txt', lastSeenAt: longAgo);
+      final refs = await defineTag(
+        '참고',
+        TagValueType.link,
+        allowMultiple: true,
+      );
+      await assign(referrer, refs, '$missing');
+      await assign(referrer, refs, '$target');
+
+      await nodes.reconnectNode(missingNodeId: missing, targetNodeId: target);
+
+      expect(await valuesOf(referrer, refs), [('$target', false)]);
+    });
+
+    test('스캔이 옮긴 파일을 알아보면 가리키던 링크도 따라간다', () async {
+      final modified = DateTime(2026, 1, 2, 3, 4, 5);
+      final moved = await db
+          .into(db.fileNodes)
+          .insert(
+            FileNodesCompanion.insert(
+              path: 'a.png',
+              kind: NodeKind.file,
+              lastSeenAt: longAgo,
+              size: const Value(10),
+              contentHashPrefix: const Value('h'),
+              modifiedAt: Value(modified),
+            ),
+          );
+      final referrer = await insertFile('cover.txt', lastSeenAt: longAgo);
+      final rating = await defineTag('평점', TagValueType.number);
+      final cover = await defineTag('표지', TagValueType.link);
+      await assign(moved, rating, '5');
+      await assign(referrer, cover, '$moved');
+
+      // a.png가 b.png로 이름이 바뀐 뒤의 스캔.
+      await nodes.applyScan(
+        [
+          const FileNode(path: 'cover.txt', kind: NodeKind.file),
+          FileNode(
+            path: 'b.png',
+            kind: NodeKind.file,
+            size: 10,
+            contentHashPrefix: 'h',
+            modifiedAt: modified,
+          ),
+        ],
+        rootManageMode: FolderManageMode.managed,
+        priorPaths: const {'a.png', 'cover.txt'},
+        unreadableDirs: const {},
+        scanStartedAt: DateTime.now(),
+      );
+
+      final renamed = (await rowOf('b.png'))!.id;
+      expect(await rowOf('a.png'), isNull);
+      expect(await valuesOf(renamed, rating), [('5', false)]);
+      expect(await valuesOf(referrer, cover), [('$renamed', false)]);
+    });
   });
 }

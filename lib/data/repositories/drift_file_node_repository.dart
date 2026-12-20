@@ -5,6 +5,7 @@ import 'package:drift/drift.dart';
 import '../../domain/entities/file_node.dart';
 import '../../domain/entities/folder_manage_mode.dart';
 import '../../domain/entities/node_kind.dart';
+import '../../domain/entities/tag_value_type.dart';
 import '../../domain/repositories/file_node_repository.dart';
 import '../../domain/usecases/folder_index_scope.dart';
 import '../../domain/usecases/keyword_name.dart';
@@ -185,6 +186,7 @@ class DriftFileNodeRepository implements FileNodeRepository {
       await (_db.update(_db.tagAssignments)
             ..where((t) => t.fileNodeId.equals(missingNodeId)))
           .write(TagAssignmentsCompanion(fileNodeId: Value(targetNodeId)));
+      await _retargetLinks(missingNodeId, targetNodeId);
       await (_db.delete(
         _db.fileNodes,
       )..where((t) => t.id.equals(missingNodeId))).go();
@@ -350,12 +352,62 @@ class DriftFileNodeRepository implements FileNodeRepository {
       await (_db.update(_db.tagAssignments)
             ..where((t) => t.fileNodeId.equals(oldRow.id)))
           .write(TagAssignmentsCompanion(fileNodeId: Value(newId)));
+      await _retargetLinks(oldRow.id, newId);
       // 폴더가 옮겨졌으면 관리 방식을 새 노드로 이관해, 옮긴 뒤에도 같은 방식으로
       // 다뤄지게 한다(관리 폴더는 다음 스캔에서 내부가 다시 인덱싱된다).
       if (oldRow.kind == NodeKind.directory && oldRow.manageMode != null) {
         await (_db.update(_db.fileNodes)..where((t) => t.id.equals(newId)))
             .write(FileNodesCompanion(manageMode: Value(oldRow.manageMode)));
       }
+    }
+  }
+
+  /// [fromId]를 가리키던 링크 값을 [toId]로 옮긴다.
+  ///
+  /// 재연결은 "같은 대상이 자리만 옮겼다"는 판정이라, 그 대상을 **가리키던** 다른
+  /// 노드의 링크도 함께 따라가야 한다. 링크 값은 대상의 노드 id인데 옛 노드는 곧
+  /// 지워지므로, 옮기지 않으면 그 링크들이 미해결로 떨어진다. 노드 자신의 부여를
+  /// 옮긴 **뒤에** 불러야 자기 자신을 가리키던 링크도 함께 옮겨진다.
+  ///
+  /// 미해결 링크는 건드리지 않는다 — 그 값은 노드 id가 아니라 바깥에서 받은 원문이라,
+  /// 글자가 우연히 같아도 이 노드를 가리킨 것이 아니다. 옮긴 결과 같은 노드·같은 태그에
+  /// 같은 값이 둘이 되면(다중값 링크가 옛 자리와 새 자리를 함께 가리키던 경우) 옛 쪽을
+  /// 지운다 — 같은 값을 두 번 부여할 길은 없다.
+  Future<void> _retargetLinks(int fromId, int toId) async {
+    final linkDefIds = [
+      for (final d in await (_db.select(
+        _db.tagDefinitions,
+      )..where((t) => t.valueType.equalsValue(TagValueType.link))).get())
+        d.id,
+    ];
+    if (linkDefIds.isEmpty) return;
+    final from = '$fromId';
+    final to = '$toId';
+    final rows =
+        await (_db.select(_db.tagAssignments)..where(
+              (t) =>
+                  t.tagDefinitionId.isIn(linkDefIds) &
+                  t.valueUnresolved.equals(false) &
+                  t.value.isIn([from, to]),
+            ))
+            .get();
+    // 이미 새 자리를 가리키는 (노드, 태그) — 옮겨 오면 겹치는 자리다.
+    final pointingAtTarget = {
+      for (final r in rows)
+        if (r.value == to) (r.fileNodeId, r.tagDefinitionId),
+    };
+    for (final row in rows) {
+      if (row.value != from) continue;
+      final key = (row.fileNodeId, row.tagDefinitionId);
+      if (pointingAtTarget.contains(key)) {
+        await (_db.delete(
+          _db.tagAssignments,
+        )..where((t) => t.id.equals(row.id))).go();
+        continue;
+      }
+      await (_db.update(_db.tagAssignments)..where((t) => t.id.equals(row.id)))
+          .write(TagAssignmentsCompanion(value: Value(to)));
+      pointingAtTarget.add(key);
     }
   }
 

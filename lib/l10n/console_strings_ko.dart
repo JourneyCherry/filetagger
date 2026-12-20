@@ -23,6 +23,10 @@ class ConsoleStringsKo extends ConsoleStrings {
   @override
   String get tokenNewName => '새 이름';
   @override
+  String get tokenDisconnectedNodeId => '연결 끊긴 노드 id';
+  @override
+  String get tokenTargetNodeId => '대상 노드 id';
+  @override
   String get tokenChanges => '바꿀 것';
   @override
   String get tokenValue => '값';
@@ -300,7 +304,8 @@ class ConsoleStringsKo extends ConsoleStrings {
   String get noMatch => '조건에 걸린 대상이 없습니다.';
 
   @override
-  String get nodeDescription => '키워드를 만들고 이름을 바꾸며, 키워드·연결 끊긴 노드를 지운다.';
+  String get nodeDescription =>
+      '키워드를 만들고 이름을 바꾸며, 키워드·연결 끊긴 노드를 지우고, 연결 끊긴 노드를 다시 잇는다.';
   @override
   String get nodeAddDescription => '키워드를 만든다. 같은 이름의 키워드가 이미 있으면 그대로 둔다.';
   @override
@@ -309,11 +314,17 @@ class ConsoleStringsKo extends ConsoleStrings {
   String get nodeDeleteDescription =>
       '키워드나 연결 끊긴 노드를 지운다. 디스크에 있는 노드는 거부하며, 하나라도 거부되면 아무것도 지우지 않는다.';
   @override
+  String get nodeReconnectDescription =>
+      '연결 끊긴 노드의 태그와 그 노드를 가리키던 링크를 디스크에 있는 다른 노드로 옮긴다(원본 파일 찾기). '
+      '대상은 태그가 없는 파일·폴더여야 하며, 파일은 건드리지 않는다.';
+  @override
   String get needKeywordName => '키워드 이름이 필요합니다.';
   @override
   String get needNodeAndName => '노드 id와 새 이름이 필요합니다.';
   @override
   String get needNodeIds => '지울 노드 id가 필요합니다.';
+  @override
+  String get needDisconnectedAndTarget => '연결 끊긴 노드 id와 대상 노드 id가 필요합니다.';
   @override
   String keywordNameInvalid(String raw, String rule) =>
       '키워드 이름으로 쓸 수 없습니다($rule): $raw';
@@ -326,6 +337,19 @@ class ConsoleStringsKo extends ConsoleStrings {
       '디스크에 있는 노드는 지울 수 없습니다(키워드·연결 끊긴 노드만): $raw';
   @override
   String get labelBrokenLinks => '끊긴 링크';
+  @override
+  String notDisconnected(String raw) => '연결 끊긴 노드가 아닙니다: $raw';
+  @override
+  String targetNotOnDisk(String raw) =>
+      '대상은 디스크에 있는 파일·폴더여야 합니다(키워드·연결 끊긴 노드 제외): $raw';
+  @override
+  String targetTagged(String raw) => '대상에 이미 태그가 붙어 있습니다: $raw';
+  @override
+  String get verbReconnected => '재연결';
+  @override
+  String get labelMovedAssignments => '옮긴 부여';
+  @override
+  String get labelFollowedLinks => '따라간 링크';
 
   @override
   String get initDescription =>

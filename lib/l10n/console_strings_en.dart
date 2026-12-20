@@ -23,6 +23,10 @@ class ConsoleStringsEn extends ConsoleStrings {
   @override
   String get tokenNewName => 'new name';
   @override
+  String get tokenDisconnectedNodeId => 'disconnected node id';
+  @override
+  String get tokenTargetNodeId => 'target node id';
+  @override
   String get tokenChanges => 'changes';
   @override
   String get tokenValue => 'value';
@@ -329,7 +333,7 @@ class ConsoleStringsEn extends ConsoleStrings {
 
   @override
   String get nodeDescription =>
-      'Create and rename keywords, and delete keywords or disconnected nodes.';
+      'Create and rename keywords, delete keywords or disconnected nodes, and reconnect disconnected nodes.';
   @override
   String get nodeAddDescription =>
       'Create a keyword. If one by that name already exists, it is left as is.';
@@ -339,11 +343,18 @@ class ConsoleStringsEn extends ConsoleStrings {
   String get nodeDeleteDescription =>
       'Delete keywords or disconnected nodes. Nodes on disk are refused, and if any is refused nothing is deleted.';
   @override
+  String get nodeReconnectDescription =>
+      'Move the tags of a disconnected node, and the links pointing at it, onto another node on disk (find the original). '
+      'The target must be a file or folder with no tags; files themselves are not touched.';
+  @override
   String get needKeywordName => 'A keyword name is required.';
   @override
   String get needNodeAndName => 'A node id and a new name are required.';
   @override
   String get needNodeIds => 'Node ids to delete are required.';
+  @override
+  String get needDisconnectedAndTarget =>
+      'A disconnected node id and a target node id are required.';
   @override
   String keywordNameInvalid(String raw, String rule) =>
       'Not usable as a keyword name ($rule): $raw';
@@ -357,6 +368,19 @@ class ConsoleStringsEn extends ConsoleStrings {
       'A node on disk cannot be deleted (keywords and disconnected nodes only): $raw';
   @override
   String get labelBrokenLinks => 'links broken';
+  @override
+  String notDisconnected(String raw) => 'Not a disconnected node: $raw';
+  @override
+  String targetNotOnDisk(String raw) =>
+      'The target must be a file or folder on disk (not a keyword or a disconnected node): $raw';
+  @override
+  String targetTagged(String raw) => 'The target already has tags: $raw';
+  @override
+  String get verbReconnected => 'reconnected';
+  @override
+  String get labelMovedAssignments => 'assignments moved';
+  @override
+  String get labelFollowedLinks => 'links followed';
 
   @override
   String get initDescription =>

@@ -570,4 +570,5 @@ const String actionAdded = 'added';
 const String actionKept = 'kept';
 const String actionUpdated = 'updated';
 const String actionDeleted = 'deleted';
+const String actionReconnected = 'reconnected';
 const String _kRemovedAssignments = 'removedAssignments';

@@ -3,8 +3,9 @@
 /// 디스크 노드(파일·폴더)는 스캔이 세우고 지우므로 여기서 만들거나 이름을 바꾸지
 /// 않는다 — 이름 바꾸기는 디스크 rename이라 태그 도구가 파일을 옮기는 통로가 된다.
 /// 콘솔이 손대는 것은 **앱만 만들 수 있는 키워드**와, 디스크에서 사라졌지만 아직 추적
-/// 중인 **연결 끊긴 노드의 정리**다. 화면의 '키워드' 메뉴와 '연결 끊긴 항목 제거'가
-/// 하는 일과 같다.
+/// 중인 **연결 끊긴 노드의 정리·재연결**이다. 화면의 '키워드' 메뉴, '연결 끊긴 항목
+/// 제거', '원본 파일 찾기'가 하는 일과 같다. 재연결도 인덱스만 고친다 — 파일을 옮기는
+/// 것은 바깥 도구의 몫이다.
 ///
 /// 지목은 `list`와 같이 **노드 id**다. 만들 때만 이름을 받는다(아직 id가 없다).
 library;
@@ -20,7 +21,12 @@ import '../l10n/console_strings.dart';
 import 'cli_command.dart';
 import 'cli_output.dart';
 import 'tag_commands.dart'
-    show actionAdded, actionDeleted, actionKept, actionUpdated;
+    show
+        actionAdded,
+        actionDeleted,
+        actionKept,
+        actionReconnected,
+        actionUpdated;
 
 class NodeCommand extends CliCommandGroup {
   NodeCommand(this.strings)
@@ -28,6 +34,7 @@ class NodeCommand extends CliCommandGroup {
         _NodeAddCommand(strings),
         _NodeModifyCommand(strings),
         _NodeDeleteCommand(strings),
+        _NodeReconnectCommand(strings),
       ]);
 
   final ConsoleStrings strings;
@@ -239,6 +246,113 @@ class _NodeDeleteCommand extends CliCommand {
   }
 }
 
+/// 연결 끊긴 노드를 디스크에 있는 다른 노드에 다시 잇는다(화면의 '원본 파일 찾기').
+///
+/// 연결 끊긴 노드의 부여가 대상으로 옮겨 가고, 그것을 가리키던 링크가 대상을 가리키게
+/// 되며, 연결 끊긴 노드는 사라진다. **인덱스만 고친다** — 파일은 바깥 도구가 이미
+/// 옮겨 두었고, 콘솔은 원본 파일을 건드리지 않는다. 스캔의 이동 추적이 짝을 못 찾은
+/// 경우(내용이 바뀌었거나 후보가 여럿)를 부르는 쪽이 아는 대로 잇는 통로다.
+///
+/// **대상의 종류는 묻지 않는다**(파일↔폴더도 잇는다) — 무엇이 무엇으로 옮겨졌는지는
+/// 부르는 쪽이 안다. 대신 대상은 **태그가 없는 디스크 노드**여야 한다: 키워드나 다른
+/// 연결 끊긴 노드는 옮겨진 실체가 될 수 없고, 이미 태그가 붙은 노드에 합치면 두 노드의
+/// 부여가 섞여 되돌릴 수 없다.
+class _NodeReconnectCommand extends CliCommand {
+  _NodeReconnectCommand(super.strings);
+
+  @override
+  String get name => 'reconnect';
+
+  @override
+  String get description => strings.nodeReconnectDescription;
+
+  @override
+  String get invocation =>
+      '$executableName node reconnect <${strings.tokenDisconnectedNodeId}>'
+      ' <${strings.tokenTargetNodeId}>';
+
+  @override
+  Future<int> run() async {
+    if (rest.length != 2) usageException(strings.needDisconnectedAndTarget);
+    final missingId = parseId(rest[0]);
+    final targetId = parseId(rest[1]);
+
+    return withWorkspace((root, db) async {
+      final nodes = DriftFileNodeRepository(db);
+      final byId = {
+        for (final n in await nodes.watchAll().first)
+          if (n.id != null) n.id!: n,
+      };
+
+      final missing = byId[missingId];
+      if (missing == null) return _noSuchNode(this, missingId);
+      if (!missing.isMissing) {
+        return fail(
+          exitRejected,
+          ConsoleFailure.notDisconnected,
+          strings.notDisconnected('$missingId'),
+          subject: '$missingId',
+        );
+      }
+      final target = byId[targetId];
+      if (target == null) return _noSuchNode(this, targetId);
+      if (target.isMissing || target.isKeyword) {
+        return fail(
+          exitRejected,
+          ConsoleFailure.targetNotOnDisk,
+          strings.targetNotOnDisk('$targetId'),
+          subject: '$targetId',
+        );
+      }
+
+      // 옮겨 가는 것을 **잇기 전에** 센다(`node delete`와 같은 방식).
+      var moved = 0;
+      var followed = 0;
+      final missingRef = '$missingId';
+      for (final a in await DriftTagRepository(db).watchAssignments().first) {
+        if (a.fileNodeId == targetId) {
+          return fail(
+            exitRejected,
+            ConsoleFailure.targetTagged,
+            strings.targetTagged('$targetId'),
+            subject: '$targetId',
+          );
+        }
+        if (a.fileNodeId == missingId) {
+          moved++;
+        } else if (a.definition.valueType == TagValueType.link &&
+            !a.valueUnresolved &&
+            a.value == missingRef) {
+          followed++;
+        }
+      }
+
+      await nodes.reconnectNode(
+        missingNodeId: missingId,
+        targetNodeId: targetId,
+      );
+
+      if (asJson) {
+        writeJson({
+          ...nodeToJson(missing),
+          _kAction: actionReconnected,
+          _kTarget: nodeToJson(target),
+          _kMovedAssignments: moved,
+          _kFollowedLinks: followed,
+        });
+      } else {
+        stdout.writeln(
+          '${strings.verbReconnected}\t$missingId\t${missing.path}\t'
+          '$targetId\t${target.path}\t'
+          '${strings.labelMovedAssignments} $moved\t'
+          '${strings.labelFollowedLinks} $followed',
+        );
+      }
+      return exitOk;
+    });
+  }
+}
+
 /// 노드 하나의 기계용 표현.
 Map<String, dynamic> nodeToJson(FileNode node) => {
   _kId: node.id,
@@ -287,3 +401,6 @@ const String _kDisconnected = 'disconnected';
 const String _kAction = 'action';
 const String _kRemovedAssignments = 'removedAssignments';
 const String _kBrokenLinks = 'brokenLinks';
+const String _kTarget = 'target';
+const String _kMovedAssignments = 'movedAssignments';
+const String _kFollowedLinks = 'followedLinks';
